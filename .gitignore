@@ -66,3 +66,10 @@ dkms.conf
 /Tanks/Tanks.vcxproj.filters
 /Tanks/Tanks.vcxproj.user
 
+ИНСТРУКЦИИ.md
+.vscode/c_cpp_properties.json
+.vscode/launch.json
+.vscode/settings.json
+.vscode/tasks.json
+Tanks/build.bat
+Tanks/Makefile
