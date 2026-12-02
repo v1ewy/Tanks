@@ -73,3 +73,5 @@ dkms.conf
 .vscode/tasks.json
 Tanks/build.bat
 Tanks/Makefile
+
+/Tanks/x64/Debug/
