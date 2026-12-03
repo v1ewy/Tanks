@@ -17,7 +17,6 @@
 #define SCORE_TIME_LIMIT_L3 90.0
 
 extern int gScore;
-extern double gLevelStartTime;
 extern int gKills[4];
 
 void score_reset(void);

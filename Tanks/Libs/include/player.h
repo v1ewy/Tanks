@@ -15,12 +15,20 @@ typedef struct {
     int dead;
     int lives;
     float invincibleTimer;
+    int animFrame;
+    double lastAnimTime;
 } Player;
+
+typedef struct {
+    int moveX;
+    int moveY;
+    int shoot;
+} PlayerInput;
 
 extern Player player;
 extern Spawner sp_player;
 
-void player_update(void* window, float deltaTime, double currentTime, int fieldX,
+void player_update(PlayerInput input, float deltaTime, double currentTime, int fieldX,
                    int fieldY, int fieldSize);
 
 #endif

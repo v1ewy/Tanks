@@ -7,6 +7,7 @@
 #define COLLISION_BOT 4
 
 int check_rect_collision_with_map(int who, float cx, float cy, float w, float h,
-                                  float bulletDirX, float bulletDirY);
+                                  float bulletDirX, float bulletDirY,
+                                  double currentTime);
 
 #endif

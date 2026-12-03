@@ -1,8 +1,6 @@
 #include <math.h>
 #include <stdlib.h>
 #include <stdio.h>
-#define GLFW_INCLUDE_NONE
-#include <GLFW/glfw3.h>
 #include <string.h>
 
 #include <bots.h>
@@ -18,6 +16,7 @@ Base gBase;
 Spawner sp_bots[GRID_SIZE * GRID_SIZE];
 static int g_hound_saved[GRID_SIZE][GRID_SIZE];
 static int g_hound_blocked = 0;
+static double nextSpawnTime;
 
 void base_init(int fieldX, int fieldY)
 {
@@ -255,7 +254,7 @@ static void spawn_next_bot(Spawner* spawnPoints, int spawnCount, double currentT
             bots[i].targetCellX = -1;
             bots[i].targetCellY = -1;
             bots[i].animFrame = 0;
-            bots[i].lastAnimTime = 0.0;
+            bots[i].lastAnimTime = currentTime;
             bots[i].faceX = 0.0f;
             bots[i].faceY = -1.0f;
 
@@ -359,16 +358,20 @@ static int pick_detour_cell(int fromI, int fromJ, int forbidI, int forbidJ, int*
     return 1;
 }
 
+void bots_reset_spawn_timer(void)
+{
+    nextSpawnTime = 0.0;
+}
+
 void bots_update(float deltaTime, double currentTime, int fieldX, int fieldY,
                  int fieldSize, Spawner* spawnPoints, int spawnCount)
 {
     if (!gBase.alive)
         return;
 
-    static double lastSpawn = 0.0;
-    if (currentTime - lastSpawn >= BOT_SPAWN_INTERVAL) {
+    if (currentTime >= nextSpawnTime) {
         spawn_next_bot(spawnPoints, spawnCount, currentTime);
-        lastSpawn = currentTime;
+        nextSpawnTime = currentTime + BOT_SPAWN_INTERVAL;
     }
 
     float halfB = BOT_SIZE / 2.0f;
@@ -611,7 +614,7 @@ void bots_update(float deltaTime, double currentTime, int fieldX, int fieldY,
             newY = fmaxf(minYb, fminf(maxYb, newY));
 
             if (!check_rect_collision_with_map(COLLISION_BOT, newX, newY, BOT_SIZE,
-                                               BOT_SIZE, (float)i, 0)) {
+                                               BOT_SIZE, (float)i, 0, currentTime)) {
                 bots[i].x = newX;
                 bots[i].y = newY;
                 bots[i].collisionStuckTimer = currentTime;
@@ -632,7 +635,16 @@ void bots_update(float deltaTime, double currentTime, int fieldX, int fieldY,
             }
         }
 
-        bullet_update(&bots[i].b_bullet, COLLISION_BOT_BULLET, deltaTime, fieldX,
-                      fieldY, fieldSize);
+        if (bots[i].dirX != 0.0f || bots[i].dirY != 0.0f) {
+            if (currentTime - bots[i].lastAnimTime >= 0.15) {
+                bots[i].animFrame = (bots[i].animFrame + 1) % 4;
+                bots[i].lastAnimTime = currentTime;
+            }
+        } else {
+            bots[i].animFrame = 0;
+        }
+
+        bullet_update(&bots[i].b_bullet, COLLISION_BOT_BULLET, deltaTime, currentTime,
+                      fieldX, fieldY, fieldSize);
     }
 }

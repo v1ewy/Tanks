@@ -1,39 +1,26 @@
-#include <math.h>
-#include <glad/glad.h>
-#define GLFW_INCLUDE_NONE
-#include <GLFW/glfw3.h>
-
 #include <player.h>
 #include <collision.h>
 #include "sound.h"
 
 Player player;
 Spawner sp_player;
-int gPlayerMoving = 0;
 float gPlayerDirX = 0.0f;
 float gPlayerDirY = -1.0f;
 
-void player_update(void* window, float deltaTime, double currentTime, int fieldX,
+void player_update(PlayerInput input, float deltaTime, double currentTime, int fieldX,
                    int fieldY, int fieldSize)
 {
-    GLFWwindow* win = (GLFWwindow*)window;
-    gPlayerMoving = 0;
-
     if (!player.dead) {
-        float dx = 0.0f, dy = 0.0f;
-        if (glfwGetKey(win, GLFW_KEY_A) == GLFW_PRESS)
-            dx -= 1.0f;
-        else if (glfwGetKey(win, GLFW_KEY_D) == GLFW_PRESS)
-            dx += 1.0f;
-        else if (glfwGetKey(win, GLFW_KEY_W) == GLFW_PRESS)
-            dy -= 1.0f;
-        else if (glfwGetKey(win, GLFW_KEY_S) == GLFW_PRESS)
-            dy += 1.0f;
+        float dx = (float)input.moveX;
+        float dy = (float)input.moveY;
 
         if (dx != 0.0f || dy != 0.0f) {
-            gPlayerMoving = 1;
             gPlayerDirX = dx;
             gPlayerDirY = dy;
+            if (currentTime - player.lastAnimTime >= 0.15) {
+                player.animFrame = (player.animFrame + 1) % 4;
+                player.lastAnimTime = currentTime;
+            }
 
             if (!player.p_bullet.active) {
                 if (dx != 0.0f) {
@@ -47,13 +34,17 @@ void player_update(void* window, float deltaTime, double currentTime, int fieldX
 
             float newX = player.x + dx * PLAYER_SPEED * deltaTime;
             if (!check_rect_collision_with_map(COLLISION_PLAYER, newX, player.y,
-                                               PLAYER_SIZE, PLAYER_SIZE, 0, 0))
+                                               PLAYER_SIZE, PLAYER_SIZE, 0, 0,
+                                               currentTime))
                 player.x = newX;
 
             float newY = player.y + dy * PLAYER_SPEED * deltaTime;
             if (!check_rect_collision_with_map(COLLISION_PLAYER, player.x, newY,
-                                               PLAYER_SIZE, PLAYER_SIZE, 0, 0))
+                                               PLAYER_SIZE, PLAYER_SIZE, 0, 0,
+                                               currentTime))
                 player.y = newY;
+        } else {
+            player.animFrame = 0;
         }
 
         float half = PLAYER_SIZE / 2.0f;
@@ -66,7 +57,7 @@ void player_update(void* window, float deltaTime, double currentTime, int fieldX
         if (player.y > fieldY + fieldSize - half)
             player.y = fieldY + fieldSize - half;
 
-        if (glfwGetKey(win, GLFW_KEY_SPACE) == GLFW_PRESS) {
+        if (input.shoot) {
             if (!player.p_bullet.active &&
                 currentTime - player.p_bullet.lastShootTime >= PLAYER_SHOOT_DELAY) {
                 player.p_bullet.active = 1;
@@ -91,6 +82,6 @@ void player_update(void* window, float deltaTime, double currentTime, int fieldX
             player.invincibleTimer = 0.0f;
     }
 
-    bullet_update(&player.p_bullet, COLLISION_PLAYER_BULLET, deltaTime, fieldX, fieldY,
-                  fieldSize);
+    bullet_update(&player.p_bullet, COLLISION_PLAYER_BULLET, deltaTime, currentTime,
+                  fieldX, fieldY, fieldSize);
 }

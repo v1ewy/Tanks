@@ -1,7 +1,4 @@
 #include <math.h>
-#include <glad/glad.h>
-#define GLFW_INCLUDE_NONE
-#include <GLFW/glfw3.h>
 
 #include <collision.h>
 #include <player.h>
@@ -37,7 +34,8 @@ static int aabb_overlap(float ax, float ay, float aw, float ah, float bx, float 
 }
 
 int check_rect_collision_with_map(int who, float cx, float cy, float w, float h,
-                                  float bulletDirX, float bulletDirY)
+                                  float bulletDirX, float bulletDirY,
+                                  double currentTime)
 {
     float halfW = w / 2.0f, halfH = h / 2.0f;
     int left = (int)((cx - halfW - fieldX) / CELL_SIZE);
@@ -120,7 +118,7 @@ int check_rect_collision_with_map(int who, float cx, float cy, float w, float h,
                                     Level* lvl = &levels[currentLevelIndex];
                                     lvl->botCurrent--;
                                     bots[k].active = 0;
-                                    bots[k].deathTime = glfwGetTime();
+                                    bots[k].deathTime = currentTime;
                                     sound_play("bot_destroy");
                                 } else {
                                     bots[k].invincibleTimer = 0.5f;

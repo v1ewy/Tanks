@@ -1,7 +1,6 @@
 #include <score.h>
 
 int gScore = 0;
-double gLevelStartTime = 0.0;
 
 int gKills[4] = {0, 0, 0, 0};
 

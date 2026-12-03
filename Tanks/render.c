@@ -5,8 +5,6 @@
 #include <bots.h>
 #include <math.h>
 #include <stdio.h>
-#define GLFW_INCLUDE_NONE
-#include <GLFW/glfw3.h>
 #include <levels.h>
 
 RenderContext gRender;
@@ -73,9 +71,6 @@ void draw_textured_rect(float x, float y, float w, float h, GLuint textureID)
     glBindVertexArray(gRender.VAO);
     glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);
 }
-
-float gPlayerAnimTimer = 0.0f;
-int gPlayerAnimFrame = 0;
 
 void render_rotated_uv(float x, float y, float w, float h, GLuint textureID, float u0,
                        float v0, float u1, float v1, float angle)
@@ -215,29 +210,17 @@ void render_foliage(void)
     }
 }
 
-void render_player(void)
+void render_player(double simulationTime)
 {
     if (player.dead)
         return;
 
-    static double lastAnimTime = 0.0;
-    double now = glfwGetTime();
-
-    if (gPlayerMoving) {
-        if (now - lastAnimTime >= 0.15) {
-            gPlayerAnimFrame = (gPlayerAnimFrame + 1) % 4;
-            lastAnimTime = now;
-        }
-    } else {
-        gPlayerAnimFrame = 0;
-    }
-
-    if (player.invincibleTimer > 0.0f && fmod(now, 0.2) > 0.1)
+    if (player.invincibleTimer > 0.0f && fmod(simulationTime, 0.2) > 0.1)
         goto draw_bullet;
 
     {
-        float u0 = (float)gPlayerAnimFrame / 4.0f;
-        float u1 = (float)(gPlayerAnimFrame + 1) / 4.0f;
+        float u0 = (float)player.animFrame / 4.0f;
+        float u1 = (float)(player.animFrame + 1) / 4.0f;
 
         float angle = 0.0f;
         if (gPlayerDirX > 0)
@@ -276,25 +259,16 @@ static GLuint bot_texture(BotType type)
     }
 }
 
-void render_bots(void)
+void render_bots(double simulationTime)
 {
-    double now = glfwGetTime();
-
     for (int i = 0; i < MAX_BOTS; i++) {
         if (!bots[i].active)
             continue;
-        int blink = (bots[i].invincibleTimer > 0.0f && fmod(now, 0.2) > 0.1) ||
+        int blink = (bots[i].invincibleTimer > 0.0f &&
+                     fmod(simulationTime, 0.2) > 0.1) ||
                     (bots[i].flashTimer > 0 && bots[i].flashTimer % 2 == 0);
 
         if (!blink) {
-            int moving = (bots[i].dirX != 0.0f || bots[i].dirY != 0.0f);
-            if (moving && now - bots[i].lastAnimTime >= 0.15) {
-                bots[i].animFrame = (bots[i].animFrame + 1) % 4;
-                bots[i].lastAnimTime = now;
-            }
-            if (!moving)
-                bots[i].animFrame = 0;
-
             float u0 = (float)bots[i].animFrame / 4.0f;
             float u1 = (float)(bots[i].animFrame + 1) / 4.0f;
 

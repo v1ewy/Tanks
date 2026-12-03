@@ -1,5 +1,3 @@
-#define GLFW_INCLUDE_NONE
-#include <GLFW/glfw3.h>
 #include <string.h>
 #include <map.h>
 #include <levels.h>
@@ -156,7 +154,9 @@ void load_level(int index)
     player.p_bullet.active = 0;
     player.p_bullet.dirX = 0.0f;
     player.p_bullet.dirY = -1.0f;
-    player.p_bullet.lastShootTime = 0.0;
+    player.p_bullet.lastShootTime = -PLAYER_SHOOT_DELAY;
+    player.animFrame = 0;
+    player.lastAnimTime = 0.0;
 
     int spawn_count = 0;
     for (int j = 0; j < GRID_SIZE; j++) {
@@ -169,6 +169,7 @@ void load_level(int index)
         }
     }
 
+    bots_reset_spawn_timer();
     for (int i = 0; i < MAX_BOTS; i++) {
         bots[i].active = 0;
         bots[i].deathTime = 0;
@@ -201,7 +202,6 @@ void load_level(int index)
     base_init(fieldX, fieldY);
 
     score_reset();
-    gLevelStartTime = glfwGetTime();
 }
 
 int level_is_complete(void)

@@ -27,6 +27,22 @@
 #define WINDOW_HEIGHT_INIT 1080
 #define BORDER_WIDTH 16
 #define OUTER_SIZE (FIELD_SIZE + 2 * BORDER_WIDTH)
+#define SIMULATION_HZ 60
+
+static const double simulationStep = 1.0 / SIMULATION_HZ;
+static const double maxFrameTime = 0.25;
+static const double fpsSampleInterval = 0.5;
+
+typedef struct {
+    unsigned long ticks;
+    double accumulator;
+} SimulationClock;
+
+typedef struct {
+    double sampleStart;
+    unsigned int frames;
+    char text[32];
+} FpsCounter;
 
 typedef enum {
     GAME_STATE_NICK_INPUT,
@@ -58,7 +74,8 @@ int gTimeBonusAwarded = 0;
 double victoryTimer = 0.0;
 int gameOverReason = 0;
 
-static int gScoreSaved = 0;
+static int escapePressed;
+static int shootPressed;
 
 const char* gameOverMessages[] = {"CAPTAIN KILLED", "CREW CONCUSSED", "TANK ON FIRE",
                                   "AMMO EXPLOSION", "CRITICAL DAMAGE"};
@@ -100,6 +117,35 @@ static void char_callback(GLFWwindow* window, unsigned int codepoint)
         gPlayerNick[len] = (char)codepoint;
         gPlayerNick[len + 1] = '\0';
     }
+}
+
+static void key_callback(GLFWwindow* window, int key, int scancode, int action,
+                         int mods)
+{
+    (void)window;
+    (void)scancode;
+    (void)mods;
+    if (action == GLFW_PRESS) {
+        if (key == GLFW_KEY_ESCAPE)
+            escapePressed = 1;
+        if (key == GLFW_KEY_SPACE && gameState == GAME_STATE_PLAYING)
+            shootPressed = 1;
+    }
+}
+
+static PlayerInput read_player_input(GLFWwindow* window)
+{
+    PlayerInput input = {0};
+    if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS)
+        input.moveX = -1;
+    else if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS)
+        input.moveX = 1;
+    else if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS)
+        input.moveY = -1;
+    else if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS)
+        input.moveY = 1;
+    input.shoot = glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS;
+    return input;
 }
 
 const char* vertexShaderSource =
@@ -254,7 +300,7 @@ void render_text(const char* text, float x, float y, float scale, float r, float
 #define MAX_CHARS 256
 #define VERTICES_PER_CHAR 6
 #define FLOATS_PER_VERTEX 4
-    float vertices[MAX_CHARS * VERTICES_PER_CHAR][FLOATS_PER_VERTEX];
+    float vertices[MAX_CHARS * VERTICES_PER_CHAR * FLOATS_PER_VERTEX];
     int vertexCount = 0;
     float currentX = x, currentY = y;
     for (const char* p = text; *p && vertexCount < MAX_CHARS * VERTICES_PER_CHAR; p++) {
@@ -270,7 +316,7 @@ void render_text(const char* text, float x, float y, float scale, float r, float
             q.y1 = oy + (q.y1 - oy) * scale;
             currentX = ox + (cx2 - ox) * scale;
             currentY = cy2;
-            float* v = vertices[vertexCount];
+            float* v = &vertices[vertexCount * FLOATS_PER_VERTEX];
             v[0] = q.x0;
             v[1] = q.y0;
             v[2] = q.s0;
@@ -407,8 +453,88 @@ void framebuffer_size_callback(GLFWwindow* window, int width, int height)
     update_projection_and_field(projLoc, width, height);
 }
 
-int main(void)
+static void start_level(int index, SimulationClock* simulation)
 {
+    load_level(index);
+    *simulation = (SimulationClock){0};
+    gameState = GAME_STATE_PLAYING;
+}
+
+static void update_game_step(PlayerInput input, double simulationTime, double wallTime)
+{
+    player_update(input, (float)simulationStep, simulationTime, fieldX, fieldY,
+                  FIELD_SIZE);
+    int spawnCount = 0;
+    for (int j = 0; j < GRID_SIZE; j++)
+        for (int i = 0; i < GRID_SIZE; i++)
+            if (map[j][i] == 6)
+                spawnCount++;
+    bots_update((float)simulationStep, simulationTime, fieldX, fieldY, FIELD_SIZE,
+                sp_bots, spawnCount);
+
+    if (base_is_destroyed() || player.dead) {
+        gameOverReason = base_is_destroyed();
+        gameOverTimer = wallTime;
+        gameState = GAME_STATE_GAME_OVER;
+        if (gameOverReason) {
+            sound_play("game_over");
+        } else {
+            gameOverMessageIndex = rand() % gameOverMessagesCount;
+            sound_play_delayed("game_over", 1.5);
+        }
+    } else if (level_is_complete()) {
+        gTimeBonusAwarded = score_time_bonus(selectedLevel, simulationTime);
+        victoryTimer = wallTime;
+        gameState = GAME_STATE_VICTORY;
+        sound_play_delayed("victory", 1.5);
+    } else {
+        return;
+    }
+
+    selectedMenuItem = 0;
+    leaderboard_add(gPlayerNick, gScore, selectedLevel);
+    leaderboard_save();
+}
+
+static void advance_game(SimulationClock* simulation, PlayerInput input,
+                         double frameTime, double wallTime)
+{
+    simulation->accumulator += fmin(frameTime, maxFrameTime);
+    int shootHeld = input.shoot;
+    while (gameState == GAME_STATE_PLAYING &&
+           simulation->accumulator >= simulationStep) {
+        simulation->accumulator -= simulationStep;
+        simulation->ticks++;
+        input.shoot = shootHeld || shootPressed;
+        shootPressed = 0;
+        update_game_step(input, (double)simulation->ticks / SIMULATION_HZ, wallTime);
+    }
+}
+
+static void count_frame(FpsCounter* fps, double frameEnd)
+{
+    if (fps->sampleStart == 0.0) {
+        fps->sampleStart = frameEnd;
+        return;
+    }
+
+    fps->frames++;
+    double elapsed = frameEnd - fps->sampleStart;
+    if (elapsed >= fpsSampleInterval) {
+        snprintf(fps->text, sizeof(fps->text), "FPS: %.0f", fps->frames / elapsed);
+        fps->frames = 0;
+        fps->sampleStart = frameEnd;
+    }
+}
+
+int main(int argc, char* argv[])
+{
+    int benchmarkMode = argc == 2 && strcmp(argv[1], "--benchmark") == 0;
+    if (argc != 1 && !benchmarkMode) {
+        fprintf(stderr, "Использование: %s [--benchmark]\n", argv[0]);
+        return EXIT_FAILURE;
+    }
+
     srand((unsigned int)time(NULL));
     if (!glfwInit()) {
         fprintf(stderr, "Не удалось инициализировать GLFW\n");
@@ -425,6 +551,7 @@ int main(void)
         return -1;
     }
     glfwMakeContextCurrent(window);
+    glfwSwapInterval(benchmarkMode ? 0 : 1);
     if (!gladLoadGLLoader((GLADloadproc)glfwGetProcAddress)) {
         fprintf(stderr, "Не удалось загрузить glad\n");
         return -1;
@@ -443,6 +570,7 @@ int main(void)
     glfwSetWindowUserPointer(window, &projLoc);
     glfwSetFramebufferSizeCallback(window, framebuffer_size_callback);
     glfwSetCharCallback(window, char_callback);
+    glfwSetKeyCallback(window, key_callback);
     fieldX = (windowWidth - FIELD_SIZE) / 2;
     fieldY = (windowHeight - FIELD_SIZE) / 2;
     outerX = fieldX - BORDER_WIDTH;
@@ -491,17 +619,24 @@ int main(void)
     sound_init();
     sound_play_music("menu_music");
     leaderboard_load();
-    double lastTime = glfwGetTime();
+    double lastFrameTime = glfwGetTime();
     double lastKeyTime = 0.0;
     double keyDelay = 0.2;
-    int once = 0;
+    SimulationClock simulation = {0};
+    FpsCounter fps = {.text = "FPS: --"};
     GameState lastGameState = GAME_STATE_NICK_INPUT;
     gPlayerNick[0] = '\0';
 
     while (!glfwWindowShouldClose(window)) {
+        glfwPollEvents();
+        if (glfwWindowShouldClose(window))
+            break;
+
         double currentTime = glfwGetTime();
-        float deltaTime = (float)(currentTime - lastTime);
-        lastTime = currentTime;
+        double frameTime = currentTime - lastFrameTime;
+        lastFrameTime = currentTime;
+        int pauseRequested = escapePressed;
+        escapePressed = 0;
         sound_update_delayed(currentTime);
 
         if (gameState == GAME_STATE_NICK_INPUT) {
@@ -560,11 +695,7 @@ int main(void)
                     lastKeyTime = currentTime;
                 } else if (glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS) {
                     if (selectedLevel < total_levels) {
-                        load_level(selectedLevel);
-                        gameState = GAME_STATE_PLAYING;
-                        lastTime = glfwGetTime();
-                        once = 0;
-                        gScoreSaved = 0;
+                        start_level(selectedLevel, &simulation);
                     } else {
                         gameState = GAME_STATE_MENU;
                         selectedMenuItem = 0;
@@ -573,11 +704,11 @@ int main(void)
                 }
             }
         } else if (gameState == GAME_STATE_PAUSED) {
-            if (currentTime - lastKeyTime > keyDelay) {
-                if (glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS) {
-                    gameState = GAME_STATE_PLAYING;
-                    lastKeyTime = currentTime;
-                } else if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS) {
+            if (pauseRequested) {
+                gameState = GAME_STATE_PLAYING;
+                lastKeyTime = currentTime;
+            } else if (currentTime - lastKeyTime > keyDelay) {
+                if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS) {
                     selectedMenuItem = (selectedMenuItem - 1 + 3) % 3;
                     lastKeyTime = currentTime;
                 } else if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS) {
@@ -587,10 +718,7 @@ int main(void)
                     if (selectedMenuItem == 0) {
                         gameState = GAME_STATE_PLAYING;
                     } else if (selectedMenuItem == 1) {
-                        load_level(selectedLevel);
-                        gameState = GAME_STATE_PLAYING;
-                        once = 0;
-                        gScoreSaved = 0;
+                        start_level(selectedLevel, &simulation);
                     } else {
                         gameState = GAME_STATE_MENU;
                         selectedMenuItem = 0;
@@ -616,10 +744,7 @@ int main(void)
                         lastKeyTime = currentTime;
                     } else if (glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS) {
                         if (selectedMenuItem == 0) {
-                            load_level(selectedLevel);
-                            gameState = GAME_STATE_PLAYING;
-                            once = 0;
-                            gScoreSaved = 0;
+                            start_level(selectedLevel, &simulation);
                         } else {
                             gameState = GAME_STATE_MENU;
                             selectedMenuItem = 0;
@@ -649,10 +774,7 @@ int main(void)
                             int next = selectedLevel + 1;
                             if (next < total_levels) {
                                 selectedLevel = next;
-                                load_level(selectedLevel);
-                                gameState = GAME_STATE_PLAYING;
-                                once = 0;
-                                gScoreSaved = 0;
+                                start_level(selectedLevel, &simulation);
                             } else {
                                 gameState = GAME_STATE_MENU;
                                 selectedMenuItem = 0;
@@ -666,63 +788,19 @@ int main(void)
                 }
             }
         } else if (gameState == GAME_STATE_PLAYING) {
-            if (glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS &&
-                currentTime - lastKeyTime > keyDelay) {
+            if (pauseRequested) {
                 gameState = GAME_STATE_PAUSED;
                 selectedMenuItem = 0;
                 lastKeyTime = currentTime;
-            }
-            player_update(window, deltaTime, currentTime, fieldX, fieldY, FIELD_SIZE);
-            int spawn_count = 0;
-            for (int j = 0; j < GRID_SIZE; j++)
-                for (int i = 0; i < GRID_SIZE; i++)
-                    if (map[j][i] == 6)
-                        spawn_count++;
-            bots_update(deltaTime, currentTime, fieldX, fieldY, FIELD_SIZE, sp_bots,
-                        spawn_count);
-            if (level_is_complete()) {
-                double elapsed = glfwGetTime() - gLevelStartTime;
-                gTimeBonusAwarded = score_time_bonus(selectedLevel, elapsed);
-                victoryTimer = glfwGetTime();
-                gameState = GAME_STATE_VICTORY;
-                selectedMenuItem = 0;
-                sound_play_delayed("victory", 1.5);
-                if (!gScoreSaved) {
-                    leaderboard_add(gPlayerNick, gScore, selectedLevel);
-                    leaderboard_save();
-                    gScoreSaved = 1;
-                }
-            }
-            if (base_is_destroyed()) {
-                gameOverReason = 1;
-                gameOverTimer = glfwGetTime();
-                gameState = GAME_STATE_GAME_OVER;
-                selectedMenuItem = 0;
-                once = 1;
-                sound_play("game_over");
-                if (!gScoreSaved) {
-                    leaderboard_add(gPlayerNick, gScore, selectedLevel);
-                    leaderboard_save();
-                    gScoreSaved = 1;
-                }
-            }
-            if (player.dead && !once) {
-                gameOverReason = 0;
-                once = 1;
-                gameOverMessageIndex = rand() % gameOverMessagesCount;
-                gameOverTimer = glfwGetTime();
-                gameState = GAME_STATE_GAME_OVER;
-                selectedMenuItem = 0;
-                sound_play_delayed("game_over", 1.5);
-                if (!gScoreSaved) {
-                    leaderboard_add(gPlayerNick, gScore, selectedLevel);
-                    leaderboard_save();
-                    gScoreSaved = 1;
-                }
+            } else {
+                advance_game(&simulation, read_player_input(window), frameTime,
+                             currentTime);
             }
         }
 
         if (gameState != lastGameState) {
+            fps = (FpsCounter){.text = "FPS: --"};
+            shootPressed = 0;
             if (gameState == GAME_STATE_PLAYING || gameState == GAME_STATE_GAME_OVER ||
                 gameState == GAME_STATE_VICTORY) {
                 if (lastGameState != GAME_STATE_PAUSED)
@@ -743,17 +821,20 @@ int main(void)
         glClear(GL_COLOR_BUFFER_BIT);
 
         if (gameState == GAME_STATE_PLAYING || gameState == GAME_STATE_PAUSED) {
+            double simulationTime = (double)simulation.ticks / SIMULATION_HZ;
             float gray[4] = {0.5f, 0.5f, 0.5f, 1.0f};
             draw_rect(outerX + OUTER_SIZE / 2.0f, outerY + OUTER_SIZE / 2.0f,
                       OUTER_SIZE, OUTER_SIZE, gray);
             render_map();
             render_base();
-            render_player();
-            render_bots();
+            render_player(simulationTime);
+            render_bots(simulationTime);
             render_foliage();
             render_controls_hud();
             if (gameState == GAME_STATE_PAUSED)
                 render_pause_menu();
+            else
+                render_text(fps.text, 16.0f, 34.0f, 0.65f, 1.0f, 1.0f, 1.0f);
         } else if (gameState == GAME_STATE_NICK_INPUT) {
             render_nick_input();
         } else if (gameState == GAME_STATE_MENU) {
@@ -772,7 +853,8 @@ int main(void)
         }
 
         glfwSwapBuffers(window);
-        glfwPollEvents();
+        if (gameState == GAME_STATE_PLAYING)
+            count_frame(&fps, glfwGetTime());
     }
 
     leaderboard_free();

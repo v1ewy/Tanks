@@ -23,9 +23,6 @@ typedef struct {
 } RenderContext;
 
 extern RenderContext gRender;
-extern float gPlayerAnimTimer;
-extern int gPlayerAnimFrame;
-extern int gPlayerMoving;
 extern float gPlayerDirX;
 extern float gPlayerDirY;
 
@@ -43,9 +40,9 @@ void render_rotated_uv(float x, float y, float w, float h, GLuint textureID, flo
 void render_map(void);
 void render_bullet(float x, float y, float w, float h, float dirX, float dirY);
 void render_foliage(void);
-void render_player(void);
+void render_player(double simulationTime);
 void render_base(void);
-void render_bots(void);
+void render_bots(double simulationTime);
 void render_hud(void);
 
 #endif
