@@ -12,10 +12,12 @@ typedef struct {
     float uv_u, uv_v;
 } Wood;
 
-typedef struct { float x, y; } Spawner;
+typedef struct {
+    float x, y;
+} Spawner;
 
-extern int  map[GRID_SIZE][GRID_SIZE];
+extern int map[GRID_SIZE][GRID_SIZE];
 extern Wood woods[GRID_SIZE][GRID_SIZE];
-extern int  fieldX, fieldY;
+extern int fieldX, fieldY;
 
-#endif // MAP_H
+#endif

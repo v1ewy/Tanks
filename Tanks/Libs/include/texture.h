@@ -21,4 +21,4 @@ extern Textures gTextures;
 
 void textures_load(void);
 
-#endif // TEXTURE_H
+#endif

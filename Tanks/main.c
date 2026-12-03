@@ -23,10 +23,10 @@
 #include "sound.h"
 #include "leaderboard.h"
 
-#define WINDOW_WIDTH_INIT  1920
+#define WINDOW_WIDTH_INIT 1920
 #define WINDOW_HEIGHT_INIT 1080
-#define BORDER_WIDTH       16
-#define OUTER_SIZE         (FIELD_SIZE + 2 * BORDER_WIDTH)
+#define BORDER_WIDTH 16
+#define OUTER_SIZE (FIELD_SIZE + 2 * BORDER_WIDTH)
 
 typedef enum {
     GAME_STATE_NICK_INPUT,
@@ -44,7 +44,7 @@ int windowHeight = WINDOW_HEIGHT_INIT;
 int fieldX = 0, fieldY = 0;
 int outerX = 0, outerY = 0;
 
-int  map[GRID_SIZE][GRID_SIZE];
+int map[GRID_SIZE][GRID_SIZE];
 Wood woods[GRID_SIZE][GRID_SIZE];
 
 GameState gameState = GAME_STATE_NICK_INPUT;
@@ -53,30 +53,25 @@ int selectedLevel = 0;
 int total_levels = TOTAL_LEVELS;
 
 double gameOverTimer = 0.0;
-int    gameOverMessageIndex = 0;
-int    gTimeBonusAwarded = 0;
+int gameOverMessageIndex = 0;
+int gTimeBonusAwarded = 0;
 double victoryTimer = 0.0;
-int    gameOverReason = 0;
+int gameOverReason = 0;
 
 static int gScoreSaved = 0;
 
-const char* gameOverMessages[] = {
-    "CAPTAIN KILLED",
-    "CREW CONCUSSED",
-    "TANK ON FIRE",
-    "AMMO EXPLOSION",
-    "CRITICAL DAMAGE"
-};
+const char* gameOverMessages[] = {"CAPTAIN KILLED", "CREW CONCUSSED", "TANK ON FIRE",
+                                  "AMMO EXPLOSION", "CRITICAL DAMAGE"};
 int gameOverMessagesCount = 5;
 
 stbtt_bakedchar cdata[96];
 GLuint fontTexture;
 GLuint shaderProgramText;
-GLint  projLocText;
-GLint  textColorLoc;
+GLint projLocText;
+GLint textColorLoc;
 GLuint VAOText;
 GLuint VBOText;
-float  projectionMatrix[16];
+float projectionMatrix[16];
 
 void framebuffer_size_callback(GLFWwindow* window, int width, int height);
 void update_projection_and_field(GLuint projLoc, int width, int height);
@@ -84,21 +79,22 @@ GLuint load_shader(const char* source, GLenum type);
 GLuint create_program(const char* vertexSource, const char* fragmentSource);
 void ortho_projection(float left, float right, float bottom, float top, float* matrix);
 void init_font(void);
-void render_text(const char* text, float x, float y, float scale,
-    float r, float g, float b);
+void render_text(const char* text, float x, float y, float scale, float r, float g,
+                 float b);
 void render_controls_hud(void);
 
 static void char_callback(GLFWwindow* window, unsigned int codepoint)
 {
     (void)window;
-    if (gameState != GAME_STATE_NICK_INPUT) return;
+    if (gameState != GAME_STATE_NICK_INPUT)
+        return;
     int len = (int)strlen(gPlayerNick);
-    if (len >= NICK_MAX_LEN - 1) return;
+    if (len >= NICK_MAX_LEN - 1)
+        return;
     if ((codepoint >= 'A' && codepoint <= 'Z') ||
         (codepoint >= 'a' && codepoint <= 'z') ||
-        (codepoint >= '0' && codepoint <= '9') ||
-        codepoint == '-' || codepoint == '_')
-    {
+        (codepoint >= '0' && codepoint <= '9') || codepoint == '-' ||
+        codepoint == '_') {
         if (codepoint >= 'a' && codepoint <= 'z')
             codepoint -= 32;
         gPlayerNick[len] = (char)codepoint;
@@ -107,69 +103,67 @@ static void char_callback(GLFWwindow* window, unsigned int codepoint)
 }
 
 const char* vertexShaderSource =
-"#version 330 core\n"
-"layout (location = 0) in vec2 aPos;\n"
-"uniform mat4 uProjection;\n"
-"uniform mat4 uModel;\n"
-"void main()\n"
-"{\n"
-"   gl_Position = uProjection * uModel * vec4(aPos, 0.0, 1.0);\n"
-"}\n";
+    "#version 330 core\n"
+    "layout (location = 0) in vec2 aPos;\n"
+    "uniform mat4 uProjection;\n"
+    "uniform mat4 uModel;\n"
+    "void main()\n"
+    "{\n"
+    "   gl_Position = uProjection * uModel * vec4(aPos, 0.0, 1.0);\n"
+    "}\n";
 
-const char* fragmentShaderSource =
-"#version 330 core\n"
-"out vec4 FragColor;\n"
-"uniform vec4 uColor;\n"
-"void main()\n"
-"{\n"
-"   FragColor = uColor;\n"
-"}\n";
+const char* fragmentShaderSource = "#version 330 core\n"
+                                   "out vec4 FragColor;\n"
+                                   "uniform vec4 uColor;\n"
+                                   "void main()\n"
+                                   "{\n"
+                                   "   FragColor = uColor;\n"
+                                   "}\n";
 
 const char* texVertexShaderSource =
-"#version 330 core\n"
-"layout (location = 0) in vec2 aPos;\n"
-"layout (location = 1) in vec2 aTexCoord;\n"
-"uniform mat4 uProjection;\n"
-"uniform mat4 uModel;\n"
-"out vec2 TexCoord;\n"
-"void main()\n"
-"{\n"
-"    gl_Position = uProjection * uModel * vec4(aPos, 0.0, 1.0);\n"
-"    TexCoord = aTexCoord;\n"
-"}\n";
+    "#version 330 core\n"
+    "layout (location = 0) in vec2 aPos;\n"
+    "layout (location = 1) in vec2 aTexCoord;\n"
+    "uniform mat4 uProjection;\n"
+    "uniform mat4 uModel;\n"
+    "out vec2 TexCoord;\n"
+    "void main()\n"
+    "{\n"
+    "    gl_Position = uProjection * uModel * vec4(aPos, 0.0, 1.0);\n"
+    "    TexCoord = aTexCoord;\n"
+    "}\n";
 
-const char* texFragmentShaderSource =
-"#version 330 core\n"
-"in vec2 TexCoord;\n"
-"out vec4 FragColor;\n"
-"uniform sampler2D uTexture;\n"
-"void main()\n"
-"{\n"
-"    FragColor = texture(uTexture, TexCoord);\n"
-"}\n";
+const char* texFragmentShaderSource = "#version 330 core\n"
+                                      "in vec2 TexCoord;\n"
+                                      "out vec4 FragColor;\n"
+                                      "uniform sampler2D uTexture;\n"
+                                      "void main()\n"
+                                      "{\n"
+                                      "    FragColor = texture(uTexture, TexCoord);\n"
+                                      "}\n";
 
 const char* textVertexShaderSource =
-"#version 330 core\n"
-"layout (location = 0) in vec4 vertex;\n"
-"out vec2 TexCoords;\n"
-"uniform mat4 uProjection;\n"
-"void main()\n"
-"{\n"
-"    gl_Position = uProjection * vec4(vertex.xy, 0.0, 1.0);\n"
-"    TexCoords = vertex.zw;\n"
-"}\n";
+    "#version 330 core\n"
+    "layout (location = 0) in vec4 vertex;\n"
+    "out vec2 TexCoords;\n"
+    "uniform mat4 uProjection;\n"
+    "void main()\n"
+    "{\n"
+    "    gl_Position = uProjection * vec4(vertex.xy, 0.0, 1.0);\n"
+    "    TexCoords = vertex.zw;\n"
+    "}\n";
 
 const char* textFragmentShaderSource =
-"#version 330 core\n"
-"in vec2 TexCoords;\n"
-"out vec4 color;\n"
-"uniform sampler2D text;\n"
-"uniform vec3 textColor;\n"
-"void main()\n"
-"{\n"
-"    vec4 sampled = vec4(1.0, 1.0, 1.0, texture(text, TexCoords).r);\n"
-"    color = vec4(textColor, 1.0) * sampled;\n"
-"}\n";
+    "#version 330 core\n"
+    "in vec2 TexCoords;\n"
+    "out vec4 color;\n"
+    "uniform sampler2D text;\n"
+    "uniform vec3 textColor;\n"
+    "void main()\n"
+    "{\n"
+    "    vec4 sampled = vec4(1.0, 1.0, 1.0, texture(text, TexCoords).r);\n"
+    "    color = vec4(textColor, 1.0) * sampled;\n"
+    "}\n";
 
 GLuint load_shader(const char* source, GLenum type)
 {
@@ -210,7 +204,8 @@ GLuint create_program(const char* vertexSource, const char* fragmentSource)
 
 void ortho_projection(float left, float right, float bottom, float top, float* matrix)
 {
-    for (int i = 0; i < 16; i++) matrix[i] = 0.0f;
+    for (int i = 0; i < 16; i++)
+        matrix[i] = 0.0f;
     matrix[0] = 2.0f / (right - left);
     matrix[5] = 2.0f / (top - bottom);
     matrix[10] = -1.0f;
@@ -236,17 +231,19 @@ void init_font(void)
     stbtt_BakeFontBitmap(fontBuffer, 0, 48.0f, tempBitmap, 512, 512, 32, 96, cdata);
     glGenTextures(1, &fontTexture);
     glBindTexture(GL_TEXTURE_2D, fontTexture);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RED, 512, 512, 0, GL_RED, GL_UNSIGNED_BYTE, tempBitmap);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RED, 512, 512, 0, GL_RED, GL_UNSIGNED_BYTE,
+                 tempBitmap);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     free(tempBitmap);
     free(fontBuffer);
 }
 
-void render_text(const char* text, float x, float y, float scale,
-    float r, float g, float b)
+void render_text(const char* text, float x, float y, float scale, float r, float g,
+                 float b)
 {
-    if (!shaderProgramText || !fontTexture) return;
+    if (!shaderProgramText || !fontTexture)
+        return;
     glUseProgram(shaderProgramText);
     glUniformMatrix4fv(projLocText, 1, GL_FALSE, projectionMatrix);
     glUniform3f(textColorLoc, r, g, b);
@@ -254,14 +251,13 @@ void render_text(const char* text, float x, float y, float scale,
     glBindTexture(GL_TEXTURE_2D, fontTexture);
     glUniform1i(glGetUniformLocation(shaderProgramText, "text"), 0);
     glBindVertexArray(VAOText);
-#define MAX_CHARS        256
-#define VERTICES_PER_CHAR  6
-#define FLOATS_PER_VERTEX  4
+#define MAX_CHARS 256
+#define VERTICES_PER_CHAR 6
+#define FLOATS_PER_VERTEX 4
     float vertices[MAX_CHARS * VERTICES_PER_CHAR][FLOATS_PER_VERTEX];
-    int   vertexCount = 0;
+    int vertexCount = 0;
     float currentX = x, currentY = y;
-    for (const char* p = text; *p && vertexCount < MAX_CHARS * VERTICES_PER_CHAR; p++)
-    {
+    for (const char* p = text; *p && vertexCount < MAX_CHARS * VERTICES_PER_CHAR; p++) {
         unsigned char ch = (unsigned char)*p;
         if (ch >= 32 && ch < 128) {
             stbtt_aligned_quad q;
@@ -275,17 +271,42 @@ void render_text(const char* text, float x, float y, float scale,
             currentX = ox + (cx2 - ox) * scale;
             currentY = cy2;
             float* v = vertices[vertexCount];
-            v[0] = q.x0; v[1] = q.y0; v[2] = q.s0; v[3] = q.t0; vertexCount++;
-            v[4] = q.x1; v[5] = q.y0; v[6] = q.s1; v[7] = q.t0; vertexCount++;
-            v[8] = q.x1; v[9] = q.y1; v[10] = q.s1;v[11] = q.t1; vertexCount++;
-            v[12] = q.x0;v[13] = q.y0;v[14] = q.s0;v[15] = q.t0; vertexCount++;
-            v[16] = q.x1;v[17] = q.y1;v[18] = q.s1;v[19] = q.t1; vertexCount++;
-            v[20] = q.x0;v[21] = q.y1;v[22] = q.s0;v[23] = q.t1; vertexCount++;
+            v[0] = q.x0;
+            v[1] = q.y0;
+            v[2] = q.s0;
+            v[3] = q.t0;
+            vertexCount++;
+            v[4] = q.x1;
+            v[5] = q.y0;
+            v[6] = q.s1;
+            v[7] = q.t0;
+            vertexCount++;
+            v[8] = q.x1;
+            v[9] = q.y1;
+            v[10] = q.s1;
+            v[11] = q.t1;
+            vertexCount++;
+            v[12] = q.x0;
+            v[13] = q.y0;
+            v[14] = q.s0;
+            v[15] = q.t0;
+            vertexCount++;
+            v[16] = q.x1;
+            v[17] = q.y1;
+            v[18] = q.s1;
+            v[19] = q.t1;
+            vertexCount++;
+            v[20] = q.x0;
+            v[21] = q.y1;
+            v[22] = q.s0;
+            v[23] = q.t1;
+            vertexCount++;
         }
     }
     if (vertexCount > 0) {
         glBindBuffer(GL_ARRAY_BUFFER, VBOText);
-        glBufferData(GL_ARRAY_BUFFER, sizeof(float) * vertexCount * FLOATS_PER_VERTEX, vertices, GL_DYNAMIC_DRAW);
+        glBufferData(GL_ARRAY_BUFFER, sizeof(float) * vertexCount * FLOATS_PER_VERTEX,
+                     vertices, GL_DYNAMIC_DRAW);
         glDrawArrays(GL_TRIANGLES, 0, vertexCount);
     }
     glBindVertexArray(0);
@@ -348,7 +369,8 @@ void update_projection_and_field(GLuint projLoc, int width, int height)
     sp_player.x += dx;
     sp_player.y += dy;
     for (int i = 0; i < MAX_BOTS; i++) {
-        if (!bots[i].active) continue;
+        if (!bots[i].active)
+            continue;
         bots[i].x += dx;
         bots[i].y += dy;
         if (bots[i].b_bullet.active) {
@@ -357,7 +379,8 @@ void update_projection_and_field(GLuint projLoc, int width, int height)
         }
     }
     for (int i = 0; i < GRID_SIZE * GRID_SIZE; i++) {
-        if (sp_bots[i].x == 0 && sp_bots[i].y == 0) continue;
+        if (sp_bots[i].x == 0 && sp_bots[i].y == 0)
+            continue;
         sp_bots[i].x += dx;
         sp_bots[i].y += dy;
     }
@@ -394,8 +417,8 @@ int main(void)
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-    GLFWwindow* window = glfwCreateWindow(windowWidth, windowHeight,
-        "ТАНКИ - Новый бой", NULL, NULL);
+    GLFWwindow* window =
+        glfwCreateWindow(windowWidth, windowHeight, "ТАНКИ - Новый бой", NULL, NULL);
     if (!window) {
         fprintf(stderr, "Не удалось создать окно\n");
         glfwTerminate();
@@ -413,7 +436,8 @@ int main(void)
     GLint projLoc = glGetUniformLocation(shaderProgram, "uProjection");
     GLint modelLoc = glGetUniformLocation(shaderProgram, "uModel");
     GLint colorLoc = glGetUniformLocation(shaderProgram, "uColor");
-    shaderProgramText = create_program(textVertexShaderSource, textFragmentShaderSource);
+    shaderProgramText =
+        create_program(textVertexShaderSource, textFragmentShaderSource);
     projLocText = glGetUniformLocation(shaderProgramText, "uProjection");
     textColorLoc = glGetUniformLocation(shaderProgramText, "textColor");
     glfwSetWindowUserPointer(window, &projLoc);
@@ -423,7 +447,8 @@ int main(void)
     fieldY = (windowHeight - FIELD_SIZE) / 2;
     outerX = fieldX - BORDER_WIDTH;
     outerY = fieldY - BORDER_WIDTH;
-    ortho_projection(0.0f, (float)windowWidth, (float)windowHeight, 0.0f, projectionMatrix);
+    ortho_projection(0.0f, (float)windowWidth, (float)windowHeight, 0.0f,
+                     projectionMatrix);
     glUseProgram(shaderProgram);
     glUniformMatrix4fv(projLoc, 1, GL_FALSE, projectionMatrix);
     init_font();
@@ -436,13 +461,9 @@ int main(void)
     glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 4 * sizeof(float), 0);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     glBindVertexArray(0);
-    float quadVerts[] = {
-        -0.5f, -0.5f,  0.0f, 0.0f,
-         0.5f, -0.5f,  1.0f, 0.0f,
-         0.5f,  0.5f,  1.0f, 1.0f,
-        -0.5f,  0.5f,  0.0f, 1.0f
-    };
-    unsigned int quadIdx[] = { 0,1,2, 0,2,3 };
+    float quadVerts[] = {-0.5f, -0.5f, 0.0f, 0.0f, 0.5f,  -0.5f, 1.0f, 0.0f,
+                         0.5f,  0.5f,  1.0f, 1.0f, -0.5f, 0.5f,  0.0f, 1.0f};
+    unsigned int quadIdx[] = {0, 1, 2, 0, 2, 3};
     GLuint VAO, VBO, EBO;
     glGenVertexArrays(1, &VAO);
     glGenBuffers(1, &VBO);
@@ -454,17 +475,18 @@ int main(void)
     glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(quadIdx), quadIdx, GL_STATIC_DRAW);
     glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void*)0);
     glEnableVertexAttribArray(0);
-    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void*)(2 * sizeof(float)));
+    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float),
+                          (void*)(2 * sizeof(float)));
     glEnableVertexAttribArray(1);
     glBindVertexArray(0);
-    GLuint texShaderProgram = create_program(texVertexShaderSource, texFragmentShaderSource);
-    GLint  texProjLoc = glGetUniformLocation(texShaderProgram, "uProjection");
-    GLint  texModelLoc = glGetUniformLocation(texShaderProgram, "uModel");
+    GLuint texShaderProgram =
+        create_program(texVertexShaderSource, texFragmentShaderSource);
+    GLint texProjLoc = glGetUniformLocation(texShaderProgram, "uProjection");
+    GLint texModelLoc = glGetUniformLocation(texShaderProgram, "uModel");
     textures_load();
-    render_init(shaderProgram, VAO, modelLoc, colorLoc, projLoc,
-        texShaderProgram, texModelLoc, texProjLoc,
-        shaderProgramText, VAOText, VBOText,
-        projLocText, textColorLoc, fontTexture);
+    render_init(shaderProgram, VAO, modelLoc, colorLoc, projLoc, texShaderProgram,
+                texModelLoc, texProjLoc, shaderProgramText, VAOText, VBOText,
+                projLocText, textColorLoc, fontTexture);
     levels_init();
     sound_init();
     sound_play_music("menu_music");
@@ -472,130 +494,111 @@ int main(void)
     double lastTime = glfwGetTime();
     double lastKeyTime = 0.0;
     double keyDelay = 0.2;
-    int    once = 0;
+    int once = 0;
     GameState lastGameState = GAME_STATE_NICK_INPUT;
     gPlayerNick[0] = '\0';
 
     while (!glfwWindowShouldClose(window)) {
         double currentTime = glfwGetTime();
-        float  deltaTime = (float)(currentTime - lastTime);
+        float deltaTime = (float)(currentTime - lastTime);
         lastTime = currentTime;
         sound_update_delayed(currentTime);
 
         if (gameState == GAME_STATE_NICK_INPUT) {
             if (glfwGetKey(window, GLFW_KEY_BACKSPACE) == GLFW_PRESS &&
-                currentTime - lastKeyTime > 0.1)
-            {
+                currentTime - lastKeyTime > 0.1) {
                 int len = (int)strlen(gPlayerNick);
-                if (len > 0) gPlayerNick[len - 1] = '\0';
+                if (len > 0)
+                    gPlayerNick[len - 1] = '\0';
                 lastKeyTime = currentTime;
             }
             if (glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS &&
-                currentTime - lastKeyTime > keyDelay)
-            {
+                currentTime - lastKeyTime > keyDelay) {
                 if (strlen(gPlayerNick) == 0)
                     strncpy(gPlayerNick, "PLAYER", NICK_MAX_LEN - 1);
                 gameState = GAME_STATE_MENU;
                 selectedMenuItem = 0;
                 lastKeyTime = currentTime;
             }
-        }
-        else if (gameState == GAME_STATE_MENU) {
+        } else if (gameState == GAME_STATE_MENU) {
             if (currentTime - lastKeyTime > keyDelay) {
                 if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS) {
                     selectedMenuItem = (selectedMenuItem - 1 + 3) % 3;
                     lastKeyTime = currentTime;
-                }
-                else if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS) {
+                } else if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS) {
                     selectedMenuItem = (selectedMenuItem + 1) % 3;
                     lastKeyTime = currentTime;
-                }
-                else if (glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS) {
+                } else if (glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS) {
                     if (selectedMenuItem == 0) {
                         gameState = GAME_STATE_LEVEL_SELECT;
                         selectedLevel = 0;
-                    }
-                    else if (selectedMenuItem == 1) {
+                    } else if (selectedMenuItem == 1) {
                         gameState = GAME_STATE_LEADERBOARD;
-                    }
-                    else {
+                    } else {
                         glfwSetWindowShouldClose(window, 1);
                     }
                     lastKeyTime = currentTime;
                 }
             }
-        }
-        else if (gameState == GAME_STATE_LEADERBOARD) {
+        } else if (gameState == GAME_STATE_LEADERBOARD) {
             if (currentTime - lastKeyTime > keyDelay) {
                 if (glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS ||
-                    glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS)
-                {
+                    glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS) {
                     gameState = GAME_STATE_MENU;
                     selectedMenuItem = 0;
                     lastKeyTime = currentTime;
                 }
             }
-        }
-        else if (gameState == GAME_STATE_LEVEL_SELECT) {
+        } else if (gameState == GAME_STATE_LEVEL_SELECT) {
             if (currentTime - lastKeyTime > keyDelay) {
                 int items = total_levels + 1;
                 if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS) {
                     selectedLevel = (selectedLevel - 1 + items) % items;
                     lastKeyTime = currentTime;
-                }
-                else if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS) {
+                } else if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS) {
                     selectedLevel = (selectedLevel + 1) % items;
                     lastKeyTime = currentTime;
-                }
-                else if (glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS) {
+                } else if (glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS) {
                     if (selectedLevel < total_levels) {
                         load_level(selectedLevel);
                         gameState = GAME_STATE_PLAYING;
                         lastTime = glfwGetTime();
                         once = 0;
                         gScoreSaved = 0;
-                    }
-                    else {
+                    } else {
                         gameState = GAME_STATE_MENU;
                         selectedMenuItem = 0;
                     }
                     lastKeyTime = currentTime;
                 }
             }
-        }
-        else if (gameState == GAME_STATE_PAUSED) {
+        } else if (gameState == GAME_STATE_PAUSED) {
             if (currentTime - lastKeyTime > keyDelay) {
                 if (glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS) {
                     gameState = GAME_STATE_PLAYING;
                     lastKeyTime = currentTime;
-                }
-                else if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS) {
+                } else if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS) {
                     selectedMenuItem = (selectedMenuItem - 1 + 3) % 3;
                     lastKeyTime = currentTime;
-                }
-                else if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS) {
+                } else if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS) {
                     selectedMenuItem = (selectedMenuItem + 1) % 3;
                     lastKeyTime = currentTime;
-                }
-                else if (glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS) {
+                } else if (glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS) {
                     if (selectedMenuItem == 0) {
                         gameState = GAME_STATE_PLAYING;
-                    }
-                    else if (selectedMenuItem == 1) {
+                    } else if (selectedMenuItem == 1) {
                         load_level(selectedLevel);
                         gameState = GAME_STATE_PLAYING;
                         once = 0;
                         gScoreSaved = 0;
-                    }
-                    else {
+                    } else {
                         gameState = GAME_STATE_MENU;
                         selectedMenuItem = 0;
                     }
                     lastKeyTime = currentTime;
                 }
             }
-        }
-        else if (gameState == GAME_STATE_GAME_OVER) {
+        } else if (gameState == GAME_STATE_GAME_OVER) {
             double timePassed = currentTime - gameOverTimer;
             if (timePassed < 4.0) {
                 if (glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS &&
@@ -603,25 +606,21 @@ int main(void)
                     gameOverTimer = currentTime - 4.0;
                     lastKeyTime = currentTime;
                 }
-            }
-            else {
+            } else {
                 if (currentTime - lastKeyTime > keyDelay) {
                     if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS) {
                         selectedMenuItem = (selectedMenuItem - 1 + 2) % 2;
                         lastKeyTime = currentTime;
-                    }
-                    else if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS) {
+                    } else if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS) {
                         selectedMenuItem = (selectedMenuItem + 1) % 2;
                         lastKeyTime = currentTime;
-                    }
-                    else if (glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS) {
+                    } else if (glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS) {
                         if (selectedMenuItem == 0) {
                             load_level(selectedLevel);
                             gameState = GAME_STATE_PLAYING;
                             once = 0;
                             gScoreSaved = 0;
-                        }
-                        else {
+                        } else {
                             gameState = GAME_STATE_MENU;
                             selectedMenuItem = 0;
                         }
@@ -629,8 +628,7 @@ int main(void)
                     }
                 }
             }
-        }
-        else if (gameState == GAME_STATE_VICTORY) {
+        } else if (gameState == GAME_STATE_VICTORY) {
             double timePassed = currentTime - victoryTimer;
             if (timePassed < 4.0) {
                 if (glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS &&
@@ -638,18 +636,15 @@ int main(void)
                     victoryTimer = currentTime - 4.0;
                     lastKeyTime = currentTime;
                 }
-            }
-            else {
+            } else {
                 if (currentTime - lastKeyTime > keyDelay) {
                     if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS) {
                         selectedMenuItem = (selectedMenuItem - 1 + 2) % 2;
                         lastKeyTime = currentTime;
-                    }
-                    else if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS) {
+                    } else if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS) {
                         selectedMenuItem = (selectedMenuItem + 1) % 2;
                         lastKeyTime = currentTime;
-                    }
-                    else if (glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS) {
+                    } else if (glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS) {
                         if (selectedMenuItem == 0) {
                             int next = selectedLevel + 1;
                             if (next < total_levels) {
@@ -658,13 +653,11 @@ int main(void)
                                 gameState = GAME_STATE_PLAYING;
                                 once = 0;
                                 gScoreSaved = 0;
-                            }
-                            else {
+                            } else {
                                 gameState = GAME_STATE_MENU;
                                 selectedMenuItem = 0;
                             }
-                        }
-                        else {
+                        } else {
                             gameState = GAME_STATE_MENU;
                             selectedMenuItem = 0;
                         }
@@ -672,11 +665,9 @@ int main(void)
                     }
                 }
             }
-        }
-        else if (gameState == GAME_STATE_PLAYING) {
+        } else if (gameState == GAME_STATE_PLAYING) {
             if (glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS &&
-                currentTime - lastKeyTime > keyDelay)
-            {
+                currentTime - lastKeyTime > keyDelay) {
                 gameState = GAME_STATE_PAUSED;
                 selectedMenuItem = 0;
                 lastKeyTime = currentTime;
@@ -685,8 +676,10 @@ int main(void)
             int spawn_count = 0;
             for (int j = 0; j < GRID_SIZE; j++)
                 for (int i = 0; i < GRID_SIZE; i++)
-                    if (map[j][i] == 6) spawn_count++;
-            bots_update(deltaTime, currentTime, fieldX, fieldY, FIELD_SIZE, sp_bots, spawn_count);
+                    if (map[j][i] == 6)
+                        spawn_count++;
+            bots_update(deltaTime, currentTime, fieldX, fieldY, FIELD_SIZE, sp_bots,
+                        spawn_count);
             if (level_is_complete()) {
                 double elapsed = glfwGetTime() - gLevelStartTime;
                 gTimeBonusAwarded = score_time_bonus(selectedLevel, elapsed);
@@ -730,19 +723,17 @@ int main(void)
         }
 
         if (gameState != lastGameState) {
-            if (gameState == GAME_STATE_PLAYING ||
-                gameState == GAME_STATE_GAME_OVER ||
+            if (gameState == GAME_STATE_PLAYING || gameState == GAME_STATE_GAME_OVER ||
                 gameState == GAME_STATE_VICTORY) {
                 if (lastGameState != GAME_STATE_PAUSED)
                     sound_stop_music();
-            }
-            else if ((gameState == GAME_STATE_MENU ||
-                gameState == GAME_STATE_LEVEL_SELECT ||
-                gameState == GAME_STATE_LEADERBOARD ||
-                gameState == GAME_STATE_NICK_INPUT) &&
-                (lastGameState == GAME_STATE_PLAYING ||
-                    lastGameState == GAME_STATE_GAME_OVER ||
-                    lastGameState == GAME_STATE_VICTORY)) {
+            } else if ((gameState == GAME_STATE_MENU ||
+                        gameState == GAME_STATE_LEVEL_SELECT ||
+                        gameState == GAME_STATE_LEADERBOARD ||
+                        gameState == GAME_STATE_NICK_INPUT) &&
+                       (lastGameState == GAME_STATE_PLAYING ||
+                        lastGameState == GAME_STATE_GAME_OVER ||
+                        lastGameState == GAME_STATE_VICTORY)) {
                 sound_play_music("menu_music");
             }
             lastGameState = gameState;
@@ -752,10 +743,9 @@ int main(void)
         glClear(GL_COLOR_BUFFER_BIT);
 
         if (gameState == GAME_STATE_PLAYING || gameState == GAME_STATE_PAUSED) {
-            float gray[4] = { 0.5f, 0.5f, 0.5f, 1.0f };
-            draw_rect(outerX + OUTER_SIZE / 2.0f,
-                outerY + OUTER_SIZE / 2.0f,
-                OUTER_SIZE, OUTER_SIZE, gray);
+            float gray[4] = {0.5f, 0.5f, 0.5f, 1.0f};
+            draw_rect(outerX + OUTER_SIZE / 2.0f, outerY + OUTER_SIZE / 2.0f,
+                      OUTER_SIZE, OUTER_SIZE, gray);
             render_map();
             render_base();
             render_player();
@@ -764,23 +754,17 @@ int main(void)
             render_controls_hud();
             if (gameState == GAME_STATE_PAUSED)
                 render_pause_menu();
-        }
-        else if (gameState == GAME_STATE_NICK_INPUT) {
+        } else if (gameState == GAME_STATE_NICK_INPUT) {
             render_nick_input();
-        }
-        else if (gameState == GAME_STATE_MENU) {
+        } else if (gameState == GAME_STATE_MENU) {
             render_menu();
-        }
-        else if (gameState == GAME_STATE_LEADERBOARD) {
+        } else if (gameState == GAME_STATE_LEADERBOARD) {
             render_leaderboard();
-        }
-        else if (gameState == GAME_STATE_LEVEL_SELECT) {
+        } else if (gameState == GAME_STATE_LEVEL_SELECT) {
             render_level_select();
-        }
-        else if (gameState == GAME_STATE_VICTORY) {
+        } else if (gameState == GAME_STATE_VICTORY) {
             render_victory_screen();
-        }
-        else if (gameState == GAME_STATE_GAME_OVER) {
+        } else if (gameState == GAME_STATE_GAME_OVER) {
             if (glfwGetTime() - gameOverTimer >= 4.0)
                 render_death_menu();
             else
@@ -796,10 +780,14 @@ int main(void)
     glDeleteBuffers(1, &VBO);
     glDeleteBuffers(1, &EBO);
     glDeleteProgram(shaderProgram);
-    if (shaderProgramText) glDeleteProgram(shaderProgramText);
-    if (fontTexture)       glDeleteTextures(1, &fontTexture);
-    if (VAOText)           glDeleteVertexArrays(1, &VAOText);
-    if (VBOText)           glDeleteBuffers(1, &VBOText);
+    if (shaderProgramText)
+        glDeleteProgram(shaderProgramText);
+    if (fontTexture)
+        glDeleteTextures(1, &fontTexture);
+    if (VAOText)
+        glDeleteVertexArrays(1, &VAOText);
+    if (VBOText)
+        glDeleteBuffers(1, &VBOText);
     sound_cleanup();
     glfwDestroyWindow(window);
     glfwTerminate();

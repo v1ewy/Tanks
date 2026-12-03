@@ -7,13 +7,12 @@
 
 typedef struct {
     double lastShootTime;
-    float  x, y;
-    float  dirX, dirY;
-    int    active;
+    float x, y;
+    float dirX, dirY;
+    int active;
 } Bullet;
 
-void bullet_update(Bullet* b, int collision_who,
-                   float deltaTime,
-                   int fieldX, int fieldY, int fieldSize);
+void bullet_update(Bullet* b, int collision_who, float deltaTime, int fieldX,
+                   int fieldY, int fieldSize);
 
-#endif // BULLET_H
+#endif

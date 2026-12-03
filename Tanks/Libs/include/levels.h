@@ -5,19 +5,19 @@
 #include <bots.h>
 
 #define TOTAL_LEVELS 3
-#define MAX_LEVEL_BOTS 20 
+#define MAX_LEVEL_BOTS 20
 
 typedef struct {
     BotType type;
-    int     spawnPointIndex; // индекс точки спавна (по порядку из карты)
+    int spawnPointIndex;
 } BotWave;
 
 typedef struct {
-    int      map[GRID_SIZE][GRID_SIZE];
-    int      player_lives;
+    int map[GRID_SIZE][GRID_SIZE];
+    int player_lives;
     const char* name;
-    BotWave  botQueue[MAX_LEVEL_BOTS]; 
-    int      botCount;
+    BotWave botQueue[MAX_LEVEL_BOTS];
+    int botCount;
     int botCurrent;
 } Level;
 
@@ -28,7 +28,6 @@ extern int currentLevelIndex;
 void levels_init(void);
 void load_level(int index);
 
-
 int level_is_complete(void);
 
-#endif 
+#endif

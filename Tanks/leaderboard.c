@@ -6,7 +6,6 @@
 LeaderboardEntry* gLeaderboard = NULL;
 char gPlayerNick[NICK_MAX_LEN] = "PLAYER";
 
-// Найти указатель на указатель записи по нику 
 static LeaderboardEntry** leaderboard_find_entry(const char* nick)
 {
     LeaderboardEntry** cur = &gLeaderboard;
@@ -18,7 +17,6 @@ static LeaderboardEntry** leaderboard_find_entry(const char* nick)
     return NULL;
 }
 
-// Удалить запись из списка
 static void leaderboard_remove_entry(LeaderboardEntry** ptr)
 {
     LeaderboardEntry* to_remove = *ptr;
@@ -28,35 +26,29 @@ static void leaderboard_remove_entry(LeaderboardEntry** ptr)
 
 void leaderboard_add(const char* nick, int score, int level)
 {
-    // Проверяем, есть ли уже такая запись
     LeaderboardEntry** existing_ptr = leaderboard_find_entry(nick);
     if (existing_ptr) {
         LeaderboardEntry* existing = *existing_ptr;
         if (score <= existing->score) {
-            // Не улучшили рекорд — ничего не делаем
             return;
-        }
-        else {
-            // Улучшили — удаляем старую запись
+        } else {
             leaderboard_remove_entry(existing_ptr);
         }
     }
 
-    // Создаём новую запись
     LeaderboardEntry* entry = (LeaderboardEntry*)malloc(sizeof(LeaderboardEntry));
-    if (!entry) return;
+    if (!entry)
+        return;
     strncpy(entry->nick, nick, NICK_MAX_LEN - 1);
     entry->nick[NICK_MAX_LEN - 1] = '\0';
     entry->score = score;
     entry->level = level;
     entry->next = NULL;
 
-    // Вставляем в отсортированный список (по убыванию )
     if (!gLeaderboard || score > gLeaderboard->score) {
         entry->next = gLeaderboard;
         gLeaderboard = entry;
-    }
-    else {
+    } else {
         LeaderboardEntry* cur = gLeaderboard;
         while (cur->next && cur->next->score >= score)
             cur = cur->next;
@@ -64,7 +56,6 @@ void leaderboard_add(const char* nick, int score, int level)
         cur->next = entry;
     }
 
-    // Обрезаем список до LEADERBOARD_MAX
     int count = 1;
     LeaderboardEntry* cur = gLeaderboard;
     while (cur->next && count < LEADERBOARD_MAX) {
@@ -96,7 +87,8 @@ void leaderboard_free(void)
 void leaderboard_save(void)
 {
     FILE* f = fopen(LEADERBOARD_FILE, "w");
-    if (!f) return;
+    if (!f)
+        return;
     LeaderboardEntry* cur = gLeaderboard;
     while (cur) {
         fprintf(f, "%s %d %d\n", cur->nick, cur->score, cur->level);
@@ -109,9 +101,10 @@ void leaderboard_load(void)
 {
     leaderboard_free();
     FILE* f = fopen(LEADERBOARD_FILE, "r");
-    if (!f) return;
+    if (!f)
+        return;
     char nick[NICK_MAX_LEN];
-    int  score, level;
+    int score, level;
     while (fscanf(f, "%s %d %d", nick, &score, &level) == 3)
         leaderboard_add(nick, score, level);
     fclose(f);
@@ -121,7 +114,10 @@ int leaderboard_count(void)
 {
     int n = 0;
     LeaderboardEntry* cur = gLeaderboard;
-    while (cur) { n++; cur = cur->next; }
+    while (cur) {
+        n++;
+        cur = cur->next;
+    }
     return n;
 }
 

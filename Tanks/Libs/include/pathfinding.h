@@ -9,8 +9,6 @@ typedef struct {
     int x, y;
 } PFPoint;
 
-PFPoint pathfind_next_step(int fromX, int fromY,
-                            int toX,   int toY,
-                            int canBreakWood);
+PFPoint pathfind_next_step(int fromX, int fromY, int toX, int toY, int canBreakWood);
 
-#endif // PATHFINDING_H
+#endif

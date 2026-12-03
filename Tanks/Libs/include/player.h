@@ -11,16 +11,16 @@
 
 typedef struct {
     Bullet p_bullet;
-    float  x, y;
-    int    dead;
-    int    lives;
-    float  invincibleTimer;
+    float x, y;
+    int dead;
+    int lives;
+    float invincibleTimer;
 } Player;
 
-extern Player  player;
+extern Player player;
 extern Spawner sp_player;
 
-void player_update(void* window, float deltaTime, double currentTime,
-                   int fieldX, int fieldY, int fieldSize);
+void player_update(void* window, float deltaTime, double currentTime, int fieldX,
+                   int fieldY, int fieldSize);
 
-#endif 
+#endif
