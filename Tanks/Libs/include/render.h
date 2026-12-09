@@ -14,6 +14,7 @@ typedef struct {
     GLuint texShaderProgram;
     GLint texModelLoc;
     GLint texProjLoc;
+    GLint texUvRectLoc;
 
     GLuint shaderProgramText;
     GLuint VAOText;
@@ -29,9 +30,9 @@ extern float gPlayerDirY;
 
 void render_init(GLuint shaderProgram, GLuint VAO, GLint modelLoc, GLint colorLoc,
                  GLint projLoc, GLuint texShaderProgram, GLint texModelLoc,
-                 GLint texProjLoc, GLuint shaderProgramText, GLuint VAOText,
-                 GLuint VBOText, GLint projLocText, GLint textColorLoc,
-                 GLuint fontTexture);
+                 GLint texProjLoc, GLint texUvRectLoc, GLuint shaderProgramText,
+                 GLuint VAOText, GLuint VBOText, GLint projLocText,
+                 GLint textColorLoc, GLuint fontTexture);
 
 void draw_rect(float x, float y, float w, float h, float* color);
 void draw_textured_rect(float x, float y, float w, float h, GLuint textureID);

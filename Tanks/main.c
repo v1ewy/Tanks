@@ -177,11 +177,12 @@ const char* texVertexShaderSource =
     "layout (location = 1) in vec2 aTexCoord;\n"
     "uniform mat4 uProjection;\n"
     "uniform mat4 uModel;\n"
+    "uniform vec4 uUvRect;\n"
     "out vec2 TexCoord;\n"
     "void main()\n"
     "{\n"
     "    gl_Position = uProjection * uModel * vec4(aPos, 0.0, 1.0);\n"
-    "    TexCoord = aTexCoord;\n"
+    "    TexCoord = mix(uUvRect.xy, uUvRect.zw, aTexCoord);\n"
     "}\n";
 
 const char* texFragmentShaderSource = "#version 330 core\n"
@@ -720,10 +721,11 @@ int main(int argc, char* argv[])
         create_program(texVertexShaderSource, texFragmentShaderSource);
     GLint texProjLoc = glGetUniformLocation(texShaderProgram, "uProjection");
     GLint texModelLoc = glGetUniformLocation(texShaderProgram, "uModel");
+    GLint texUvRectLoc = glGetUniformLocation(texShaderProgram, "uUvRect");
     textures_load();
     render_init(shaderProgram, VAO, modelLoc, colorLoc, projLoc, texShaderProgram,
-                texModelLoc, texProjLoc, shaderProgramText, VAOText, VBOText,
-                projLocText, textColorLoc, fontTexture);
+                texModelLoc, texProjLoc, texUvRectLoc, shaderProgramText, VAOText,
+                VBOText, projLocText, textColorLoc, fontTexture);
     levels_init();
     int result = EXIT_SUCCESS;
     if (benchmarkMode)

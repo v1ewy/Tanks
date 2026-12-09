@@ -11,9 +11,9 @@ RenderContext gRender;
 
 void render_init(GLuint shaderProgram, GLuint VAO, GLint modelLoc, GLint colorLoc,
                  GLint projLoc, GLuint texShaderProgram, GLint texModelLoc,
-                 GLint texProjLoc, GLuint shaderProgramText, GLuint VAOText,
-                 GLuint VBOText, GLint projLocText, GLint textColorLoc,
-                 GLuint fontTexture)
+                 GLint texProjLoc, GLint texUvRectLoc, GLuint shaderProgramText,
+                 GLuint VAOText, GLuint VBOText, GLint projLocText,
+                 GLint textColorLoc, GLuint fontTexture)
 {
     gRender.shaderProgram = shaderProgram;
     gRender.VAO = VAO;
@@ -23,6 +23,7 @@ void render_init(GLuint shaderProgram, GLuint VAO, GLint modelLoc, GLint colorLo
     gRender.texShaderProgram = texShaderProgram;
     gRender.texModelLoc = texModelLoc;
     gRender.texProjLoc = texProjLoc;
+    gRender.texUvRectLoc = texUvRectLoc;
     gRender.shaderProgramText = shaderProgramText;
     gRender.VAOText = VAOText;
     gRender.VBOText = VBOText;
@@ -48,18 +49,12 @@ void draw_rect(float x, float y, float w, float h, float* color)
     glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);
 }
 
-void draw_textured_rect(float x, float y, float w, float h, GLuint textureID)
+static void draw_sprite(GLuint textureID, const float* model, float u0, float v0,
+                        float u1, float v1)
 {
-    float model[16] = {0};
-    model[0] = h;
-    model[5] = w;
-    model[10] = 1.0f;
-    model[15] = 1.0f;
-    model[12] = x;
-    model[13] = y;
-
     glUseProgram(gRender.texShaderProgram);
     glUniformMatrix4fv(gRender.texModelLoc, 1, GL_FALSE, model);
+    glUniform4f(gRender.texUvRectLoc, u0, v0, u1, v1);
 
     extern float projectionMatrix[16];
     glUniformMatrix4fv(gRender.texProjLoc, 1, GL_FALSE, projectionMatrix);
@@ -72,66 +67,29 @@ void draw_textured_rect(float x, float y, float w, float h, GLuint textureID)
     glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);
 }
 
+void draw_textured_rect(float x, float y, float w, float h, GLuint textureID)
+{
+    const float model[16] = {
+        h, 0.0f, 0.0f, 0.0f,
+        0.0f, w, 0.0f, 0.0f,
+        0.0f, 0.0f, 1.0f, 0.0f,
+        x, y, 0.0f, 1.0f,
+    };
+    draw_sprite(textureID, model, 0.0f, 0.0f, 1.0f, 1.0f);
+}
+
 void render_rotated_uv(float x, float y, float w, float h, GLuint textureID, float u0,
                        float v0, float u1, float v1, float angle)
 {
     float cosA = cosf(angle);
     float sinA = sinf(angle);
-    float hw = w / 2.0f, hh = h / 2.0f;
-
-    float corners[4][2] = {{-hw, -hh}, {hw, -hh}, {hw, hh}, {-hw, hh}};
-
-    float uvs[4][2] = {{u0, v1}, {u1, v1}, {u1, v0}, {u0, v0}};
-
-    float verts[16];
-    for (int k = 0; k < 4; k++) {
-        float rx = corners[k][0] * cosA - corners[k][1] * sinA;
-        float ry = corners[k][0] * sinA + corners[k][1] * cosA;
-        verts[k * 4 + 0] = x + rx;
-        verts[k * 4 + 1] = y + ry;
-        verts[k * 4 + 2] = uvs[k][0];
-        verts[k * 4 + 3] = uvs[k][1];
-    }
-
-    unsigned int idx[] = {0, 1, 2, 0, 2, 3};
-
-    GLuint vao, vbo, ebo;
-    glGenVertexArrays(1, &vao);
-    glGenBuffers(1, &vbo);
-    glGenBuffers(1, &ebo);
-
-    glBindVertexArray(vao);
-    glBindBuffer(GL_ARRAY_BUFFER, vbo);
-    glBufferData(GL_ARRAY_BUFFER, sizeof(verts), verts, GL_DYNAMIC_DRAW);
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ebo);
-    glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(idx), idx, GL_DYNAMIC_DRAW);
-
-    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void*)0);
-    glEnableVertexAttribArray(0);
-    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float),
-                          (void*)(2 * sizeof(float)));
-    glEnableVertexAttribArray(1);
-
-    glUseProgram(gRender.texShaderProgram);
-    extern float projectionMatrix[16];
-    float model[16] = {0};
-    model[0] = 1.0f;
-    model[5] = 1.0f;
-    model[10] = 1.0f;
-    model[15] = 1.0f;
-    glUniformMatrix4fv(gRender.texModelLoc, 1, GL_FALSE, model);
-    glUniformMatrix4fv(gRender.texProjLoc, 1, GL_FALSE, projectionMatrix);
-
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, textureID);
-    glUniform1i(glGetUniformLocation(gRender.texShaderProgram, "uTexture"), 0);
-
-    glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);
-
-    glBindVertexArray(0);
-    glDeleteVertexArrays(1, &vao);
-    glDeleteBuffers(1, &vbo);
-    glDeleteBuffers(1, &ebo);
+    const float model[16] = {
+        w * cosA, w * sinA, 0.0f, 0.0f,
+        -h * sinA, h * cosA, 0.0f, 0.0f,
+        0.0f, 0.0f, 1.0f, 0.0f,
+        x, y, 0.0f, 1.0f,
+    };
+    draw_sprite(textureID, model, u0, v1, u1, v0);
 }
 
 void render_map(void)
