@@ -1,3 +1,5 @@
+#include <math.h>
+
 #include <player.h>
 #include <collision.h>
 #include "sound.h"
@@ -32,30 +34,22 @@ void player_update(PlayerInput input, float deltaTime, double currentTime, int f
                 }
             }
 
-            float newX = player.x + dx * PLAYER_SPEED * deltaTime;
-            if (!check_rect_collision_with_map(COLLISION_PLAYER, newX, player.y,
-                                               PLAYER_SIZE, PLAYER_SIZE, 0, 0,
-                                               currentTime))
-                player.x = newX;
-
-            float newY = player.y + dy * PLAYER_SPEED * deltaTime;
-            if (!check_rect_collision_with_map(COLLISION_PLAYER, player.x, newY,
-                                               PLAYER_SIZE, PLAYER_SIZE, 0, 0,
-                                               currentTime))
-                player.y = newY;
+            float half = PLAYER_SIZE / 2.0f;
+            if (dx != 0.0f) {
+                float newX = player.x + dx * PLAYER_SPEED * deltaTime;
+                newX = fmaxf(fieldX + half, fminf(fieldX + fieldSize - half, newX));
+                if (tank_can_move(newX, player.y, PLAYER_SIZE, PLAYER_ENTITY))
+                    player.x = newX;
+            }
+            if (dy != 0.0f) {
+                float newY = player.y + dy * PLAYER_SPEED * deltaTime;
+                newY = fmaxf(fieldY + half, fminf(fieldY + fieldSize - half, newY));
+                if (tank_can_move(player.x, newY, PLAYER_SIZE, PLAYER_ENTITY))
+                    player.y = newY;
+            }
         } else {
             player.animFrame = 0;
         }
-
-        float half = PLAYER_SIZE / 2.0f;
-        if (player.x < fieldX + half)
-            player.x = fieldX + half;
-        if (player.x > fieldX + fieldSize - half)
-            player.x = fieldX + fieldSize - half;
-        if (player.y < fieldY + half)
-            player.y = fieldY + half;
-        if (player.y > fieldY + fieldSize - half)
-            player.y = fieldY + fieldSize - half;
 
         if (input.shoot) {
             if (!player.p_bullet.active &&
@@ -81,7 +75,4 @@ void player_update(PlayerInput input, float deltaTime, double currentTime, int f
         if (player.invincibleTimer < 0.0f)
             player.invincibleTimer = 0.0f;
     }
-
-    bullet_update(&player.p_bullet, COLLISION_PLAYER_BULLET, deltaTime, currentTime,
-                  fieldX, fieldY, fieldSize);
 }

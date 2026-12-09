@@ -1,13 +1,29 @@
 #ifndef COLLISION_H
 #define COLLISION_H
 
-#define COLLISION_PLAYER 1
-#define COLLISION_PLAYER_BULLET 2
-#define COLLISION_BOT_BULLET 3
-#define COLLISION_BOT 4
+#include <bullet.h>
 
-int check_rect_collision_with_map(int who, float cx, float cy, float w, float h,
-                                  float bulletDirX, float bulletDirY,
-                                  double currentTime);
+enum { PLAYER_ENTITY = -1 };
+
+typedef enum {
+    BULLET_HIT_NONE,
+    BULLET_HIT_SOLID,
+    BULLET_HIT_WOOD,
+    BULLET_HIT_BOT,
+    BULLET_HIT_PLAYER,
+    BULLET_HIT_BASE
+} BulletHitType;
+
+typedef struct {
+    BulletHitType type;
+    float time;
+    int target;
+} BulletHit;
+
+int tank_can_move(float x, float y, float size, int botIndex);
+BulletHit find_bullet_hit(const Bullet* bullet, int owner, float duration);
+int find_bullet_pair_hit(const Bullet* a, const Bullet* b, float duration, float* time);
+void apply_bullet_hit(const Bullet* bullet, int owner, BulletHit hit,
+                      double currentTime);
 
 #endif

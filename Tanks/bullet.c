@@ -1,27 +1,69 @@
 #include <bullet.h>
+#include <bots.h>
 #include <collision.h>
+#include <player.h>
 
-void bullet_update(Bullet* b, int collision_who, float deltaTime, double currentTime,
-                   int fieldX, int fieldY, int fieldSize)
+static int bullet_is_active(const Bullet* bullet)
 {
-    if (!b->active)
-        return;
+    return bullet && bullet->active;
+}
 
-    b->x += b->dirX * BULLET_SPEED * deltaTime;
-    b->y += b->dirY * BULLET_SPEED * deltaTime;
-
-    float halfW = BULLET_WIDTH / 2.0f;
-    float halfH = BULLET_HEIGHT / 2.0f;
-    if (b->x < fieldX + halfW || b->x > fieldX + fieldSize - halfW ||
-        b->y < fieldY + halfH || b->y > fieldY + fieldSize - halfH) {
-        b->active = 0;
-        return;
+static void advance_bullets(Bullet* const shots[], float time)
+{
+    float distance = BULLET_SPEED * time;
+    for (int i = 0; i <= MAX_BOTS; i++) {
+        if (bullet_is_active(shots[i])) {
+            shots[i]->x += shots[i]->dirX * distance;
+            shots[i]->y += shots[i]->dirY * distance;
+        }
     }
+}
 
-    float w = (b->dirX != 0) ? BULLET_WIDTH : BULLET_HEIGHT;
-    float h = (b->dirX != 0) ? BULLET_HEIGHT : BULLET_WIDTH;
-    if (check_rect_collision_with_map(collision_who, b->x, b->y, w, h, b->dirX,
-                                      b->dirY, currentTime)) {
-        b->active = 0;
+void bullets_update(float deltaTime, double currentTime)
+{
+    Bullet* shots[MAX_BOTS + 1] = {&player.p_bullet};
+    for (int i = 0; i < MAX_BOTS; i++)
+        if (bots[i].active)
+            shots[i + 1] = &bots[i].b_bullet;
+
+    float remaining = deltaTime;
+    for (;;) {
+        BulletHit first = {BULLET_HIT_NONE, remaining, 0};
+        int shotIndex = -1;
+        int opposingIndex = -1;
+        for (int i = 0; i <= MAX_BOTS; i++) {
+            if (!bullet_is_active(shots[i]))
+                continue;
+            BulletHit hit = find_bullet_hit(shots[i], i - 1, first.time);
+            if (hit.type != BULLET_HIT_NONE &&
+                (shotIndex < 0 || hit.time < first.time)) {
+                first = hit;
+                shotIndex = i;
+            }
+        }
+
+        if (bullet_is_active(shots[0])) {
+            for (int i = 1; i <= MAX_BOTS; i++) {
+                float time;
+                if (bullet_is_active(shots[i]) &&
+                    find_bullet_pair_hit(shots[0], shots[i], first.time, &time) &&
+                    (shotIndex < 0 || time < first.time)) {
+                    first.time = time;
+                    shotIndex = 0;
+                    opposingIndex = i;
+                }
+            }
+        }
+
+        advance_bullets(shots, first.time);
+        if (shotIndex < 0)
+            return;
+
+        remaining -= first.time;
+        shots[shotIndex]->active = 0;
+        if (opposingIndex >= 0)
+            shots[opposingIndex]->active = 0;
+        else
+            apply_bullet_hit(shots[shotIndex], shotIndex - 1, first, currentTime);
     }
 }

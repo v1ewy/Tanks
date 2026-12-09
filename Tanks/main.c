@@ -478,6 +478,7 @@ static void update_game_step(PlayerInput input, double simulationTime, double wa
                 spawnCount++;
     bots_update((float)simulationStep, simulationTime, fieldX, fieldY, FIELD_SIZE,
                 sp_bots, spawnCount);
+    bullets_update((float)simulationStep, simulationTime);
 
     if (base_is_destroyed() || player.dead) {
         gameOverReason = base_is_destroyed();

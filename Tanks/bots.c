@@ -613,8 +613,7 @@ void bots_update(float deltaTime, double currentTime, int fieldX, int fieldY,
             newX = fmaxf(minXb, fminf(maxXb, newX));
             newY = fmaxf(minYb, fminf(maxYb, newY));
 
-            if (!check_rect_collision_with_map(COLLISION_BOT, newX, newY, BOT_SIZE,
-                                               BOT_SIZE, (float)i, 0, currentTime)) {
+            if (tank_can_move(newX, newY, BOT_SIZE, i)) {
                 bots[i].x = newX;
                 bots[i].y = newY;
                 bots[i].collisionStuckTimer = currentTime;
@@ -643,8 +642,5 @@ void bots_update(float deltaTime, double currentTime, int fieldX, int fieldY,
         } else {
             bots[i].animFrame = 0;
         }
-
-        bullet_update(&bots[i].b_bullet, COLLISION_BOT_BULLET, deltaTime, currentTime,
-                      fieldX, fieldY, fieldSize);
     }
 }

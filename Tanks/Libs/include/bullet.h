@@ -12,7 +12,6 @@ typedef struct {
     int active;
 } Bullet;
 
-void bullet_update(Bullet* b, int collision_who, float deltaTime, double currentTime,
-                   int fieldX, int fieldY, int fieldSize);
+void bullets_update(float deltaTime, double currentTime);
 
 #endif
