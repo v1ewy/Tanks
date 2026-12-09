@@ -8,6 +8,8 @@
 extern int fieldX, fieldY;
 
 Level levels[TOTAL_LEVELS + 1];
+unsigned int mapGeometryRevision;
+unsigned int woodGeometryRevision;
 
 static const Level benchmarkLevel = {
     .map = {
@@ -220,6 +222,8 @@ void load_level(int index)
     }
 
     base_init(fieldX, fieldY);
+    mapGeometryRevision++;
+    woodGeometryRevision++;
 
     score_reset();
 }

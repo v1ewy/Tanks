@@ -33,6 +33,7 @@ void render_init(GLuint shaderProgram, GLuint VAO, GLint modelLoc, GLint colorLo
                  GLint texProjLoc, GLint texUvRectLoc, GLuint shaderProgramText,
                  GLuint VAOText, GLuint VBOText, GLint projLocText,
                  GLint textColorLoc, GLuint fontTexture);
+void render_cleanup(void);
 
 void draw_rect(float x, float y, float w, float h, float* color);
 void draw_textured_rect(float x, float y, float w, float h, GLuint textureID);

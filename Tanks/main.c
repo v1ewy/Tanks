@@ -733,6 +733,7 @@ int main(int argc, char* argv[])
     else
         run_game(window);
 
+    render_cleanup();
     glDeleteVertexArrays(1, &VAO);
     glDeleteBuffers(1, &VBO);
     glDeleteBuffers(1, &EBO);

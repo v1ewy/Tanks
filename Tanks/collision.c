@@ -88,6 +88,7 @@ int check_rect_collision_with_map(int who, float cx, float cy, float w, float h,
                                 map[j][i] = 0;
                                 sound_play("wood_break");
                             }
+                            woodGeometryRevision++;
                             return 1;
                         }
                         break;
@@ -148,6 +149,7 @@ int check_rect_collision_with_map(int who, float cx, float cy, float w, float h,
                                 map[j][i] = 0;
                                 sound_play("wood_break");
                             }
+                            woodGeometryRevision++;
                             return 1;
                         }
                         break;

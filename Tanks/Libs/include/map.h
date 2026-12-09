@@ -18,6 +18,8 @@ typedef struct {
 
 extern int map[GRID_SIZE][GRID_SIZE];
 extern Wood woods[GRID_SIZE][GRID_SIZE];
+extern unsigned int mapGeometryRevision;
+extern unsigned int woodGeometryRevision;
 extern int fieldX, fieldY;
 
 #endif
