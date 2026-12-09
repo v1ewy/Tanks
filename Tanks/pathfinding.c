@@ -2,16 +2,68 @@
 #include <map.h>
 #include <string.h>
 #include <stdlib.h>
-#include <math.h>
+
+enum { PF_CLOSED = -1, PF_UNSEEN = 0 };
 
 typedef struct {
-    int x, y;
     float g, f;
-    int parentX, parentY;
-    int open;
+    int parent;
+    int heapIndex;
 } PFNode;
 
-static PFNode nodes[GRID_SIZE][GRID_SIZE];
+typedef struct {
+    int cells[PF_MAX_NODES + 1];
+    int count;
+} PFHeap;
+
+static PFNode nodes[PF_MAX_NODES];
+
+static int has_priority(int left, int right)
+{
+    return nodes[left].f < nodes[right].f ||
+           (nodes[left].f == nodes[right].f && left < right);
+}
+
+static void set_heap_cell(PFHeap* heap, int index, int cell)
+{
+    heap->cells[index] = cell;
+    nodes[cell].heapIndex = index;
+}
+
+static void heap_push_or_decrease(PFHeap* heap, int cell)
+{
+    int index = nodes[cell].heapIndex;
+    if (index == PF_UNSEEN)
+        index = ++heap->count;
+
+    while (index > 1 && has_priority(cell, heap->cells[index / 2])) {
+        set_heap_cell(heap, index, heap->cells[index / 2]);
+        index /= 2;
+    }
+    set_heap_cell(heap, index, cell);
+}
+
+static int heap_pop_min(PFHeap* heap)
+{
+    int minimum = heap->cells[1];
+    int last = heap->cells[heap->count--];
+    int index = 1;
+
+    while (2 * index <= heap->count) {
+        int child = 2 * index;
+        if (child < heap->count &&
+            has_priority(heap->cells[child + 1], heap->cells[child]))
+            child++;
+        if (!has_priority(heap->cells[child], last))
+            break;
+        set_heap_cell(heap, index, heap->cells[child]);
+        index = child;
+    }
+    if (heap->count > 0)
+        set_heap_cell(heap, index, last);
+    nodes[minimum].heapIndex = PF_CLOSED;
+    return minimum;
+}
 
 static float tile_cost(int x, int y, int canBreakWood)
 {
@@ -43,74 +95,52 @@ PFPoint pathfind_next_step(int fromX, int fromY, int toX, int toY, int canBreakW
         return fail;
     if (toX < 0 || toX >= GRID_SIZE || toY < 0 || toY >= GRID_SIZE)
         return fail;
+    if (fromX < 0 || fromX >= GRID_SIZE || fromY < 0 || fromY >= GRID_SIZE)
+        return fail;
 
     memset(nodes, 0, sizeof(nodes));
-    for (int j = 0; j < GRID_SIZE; j++)
-        for (int i = 0; i < GRID_SIZE; i++) {
-            nodes[j][i].parentX = -1;
-            nodes[j][i].parentY = -1;
-        }
-
-    nodes[fromY][fromX].g = 0.0f;
-    nodes[fromY][fromX].f = heuristic(fromX, fromY, toX, toY);
-    nodes[fromY][fromX].open = 1;
+    int start = fromY * GRID_SIZE + fromX;
+    int goal = toY * GRID_SIZE + toX;
+    PFHeap open;
+    open.count = 0;
+    nodes[start].f = heuristic(fromX, fromY, toX, toY);
+    heap_push_or_decrease(&open, start);
 
     int dx4[] = {1, -1, 0, 0};
     int dy4[] = {0, 0, -1, 1};
 
-    for (int iter = 0; iter < PF_MAX_NODES * 8; iter++) {
-        float bestF = 1e10f;
-        int cx = -1, cy = -1;
-        for (int j = 0; j < GRID_SIZE; j++) {
-            for (int i = 0; i < GRID_SIZE; i++) {
-                if (nodes[j][i].open == 1 && nodes[j][i].f < bestF) {
-                    bestF = nodes[j][i].f;
-                    cx = i;
-                    cy = j;
-                }
-            }
+    while (open.count > 0) {
+        int cell = heap_pop_min(&open);
+        if (cell == goal) {
+            while (nodes[cell].parent != start)
+                cell = nodes[cell].parent;
+            return (PFPoint){cell % GRID_SIZE, cell / GRID_SIZE};
         }
 
-        if (cx == -1)
-            break;
-
-        if (cx == toX && cy == toY) {
-            int px = cx, py = cy;
-            for (;;) {
-                int npx = nodes[py][px].parentX;
-                int npy = nodes[py][px].parentY;
-                if (npx == -1 || (npx == fromX && npy == fromY)) {
-                    PFPoint result = {px, py};
-                    return result;
-                }
-                px = npx;
-                py = npy;
-            }
-        }
-
-        nodes[cy][cx].open = 2;
-
+        int cx = cell % GRID_SIZE;
+        int cy = cell / GRID_SIZE;
         for (int d = 0; d < 4; d++) {
             int nx = cx + dx4[d];
             int ny = cy + dy4[d];
 
             if (nx < 0 || nx >= GRID_SIZE || ny < 0 || ny >= GRID_SIZE)
                 continue;
-            if (nodes[ny][nx].open == 2)
+            int next = ny * GRID_SIZE + nx;
+            PFNode* node = &nodes[next];
+            if (node->heapIndex == PF_CLOSED)
                 continue;
 
             float cost = tile_cost(nx, ny, canBreakWood);
             if (cost >= 1e8f)
                 continue;
 
-            float newG = nodes[cy][cx].g + cost;
+            float newG = nodes[cell].g + cost;
 
-            if (nodes[ny][nx].open == 0 || newG < nodes[ny][nx].g) {
-                nodes[ny][nx].g = newG;
-                nodes[ny][nx].f = newG + heuristic(nx, ny, toX, toY);
-                nodes[ny][nx].parentX = cx;
-                nodes[ny][nx].parentY = cy;
-                nodes[ny][nx].open = 1;
+            if (node->heapIndex == PF_UNSEEN || newG < node->g) {
+                node->g = newG;
+                node->f = newG + heuristic(nx, ny, toX, toY);
+                node->parent = cell;
+                heap_push_or_decrease(&open, next);
             }
         }
     }
