@@ -2,6 +2,7 @@
 #define RENDER_H
 
 #include <glad/glad.h>
+#include <bots.h>
 
 typedef struct {
     GLuint shaderProgram;
@@ -42,7 +43,7 @@ void render_bullet(float x, float y, float w, float h, float dirX, float dirY);
 void render_foliage(void);
 void render_player(double simulationTime);
 void render_base(void);
-void render_bots(double simulationTime);
+void render_bots(const Bot* tanks, int count, double simulationTime);
 void render_hud(void);
 
 #endif

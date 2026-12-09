@@ -7,7 +7,26 @@
 
 extern int fieldX, fieldY;
 
-Level levels[TOTAL_LEVELS];
+Level levels[TOTAL_LEVELS + 1];
+
+static const Level benchmarkLevel = {
+    .map = {
+        {4, 0, 4, 0, 0, 4, 0, 4, 0, 0, 4, 0, 4},
+        {0, 4, 0, 5, 0, 0, 4, 0, 0, 5, 0, 4, 0},
+        {4, 0, 3, 0, 4, 0, 0, 0, 4, 0, 3, 0, 4},
+        {0, 2, 2, 2, 2, 2, 0, 2, 2, 2, 2, 2, 0},
+        {0, 4, 0, 0, 5, 0, 4, 0, 5, 0, 0, 4, 0},
+        {4, 0, 4, 0, 0, 4, 0, 4, 0, 0, 4, 0, 4},
+        {2, 2, 2, 0, 3, 3, 3, 3, 3, 0, 2, 2, 2},
+        {4, 0, 4, 0, 4, 0, 4, 0, 4, 0, 4, 0, 4},
+        {0, 3, 3, 0, 2, 2, 0, 2, 2, 0, 3, 3, 0},
+        {4, 0, 0, 4, 0, 4, 0, 4, 0, 4, 0, 0, 4},
+        {0, 2, 5, 0, 4, 0, 0, 0, 4, 0, 5, 2, 0},
+        {4, 0, 0, 4, 0, 0, 0, 0, 0, 4, 0, 0, 4},
+        {4, 0, 2, 0, 4, 0, 0, 0, 4, 0, 2, 0, 4},
+    },
+    .name = "BENCHMARK",
+};
 
 int botQueueIndex = 0;
 int currentLevelIndex = 0;
@@ -121,6 +140,7 @@ void levels_init(void)
         {BOT_ARMORED, 1},
     };
     memcpy(levels[2].botQueue, w3, sizeof(w3));
+    levels[BENCHMARK_LEVEL_INDEX] = benchmarkLevel;
 }
 
 void load_level(int index)

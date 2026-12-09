@@ -259,36 +259,37 @@ static GLuint bot_texture(BotType type)
     }
 }
 
-void render_bots(double simulationTime)
+void render_bots(const Bot* tanks, int count, double simulationTime)
 {
-    for (int i = 0; i < MAX_BOTS; i++) {
-        if (!bots[i].active)
+    for (int i = 0; i < count; i++) {
+        const Bot* bot = &tanks[i];
+        if (!bot->active)
             continue;
-        int blink = (bots[i].invincibleTimer > 0.0f &&
+        int blink = (bot->invincibleTimer > 0.0f &&
                      fmod(simulationTime, 0.2) > 0.1) ||
-                    (bots[i].flashTimer > 0 && bots[i].flashTimer % 2 == 0);
+                    (bot->flashTimer > 0 && bot->flashTimer % 2 == 0);
 
         if (!blink) {
-            float u0 = (float)bots[i].animFrame / 4.0f;
-            float u1 = (float)(bots[i].animFrame + 1) / 4.0f;
+            float u0 = (float)bot->animFrame / 4.0f;
+            float u1 = (float)(bot->animFrame + 1) / 4.0f;
 
             float angle = 0.0f;
-            if (bots[i].faceX > 0)
+            if (bot->faceX > 0)
                 angle = 3.14159f / 2.0f;
-            else if (bots[i].faceX < 0)
+            else if (bot->faceX < 0)
                 angle = -3.14159f / 2.0f;
-            else if (bots[i].faceY > 0)
+            else if (bot->faceY > 0)
                 angle = 3.14159f;
             else
                 angle = 0.0f;
 
-            render_rotated_uv(bots[i].x, bots[i].y, BOT_SIZE, BOT_SIZE,
-                              bot_texture(bots[i].type), u0, 0.0f, u1, 1.0f, angle);
+            render_rotated_uv(bot->x, bot->y, BOT_SIZE, BOT_SIZE,
+                              bot_texture(bot->type), u0, 0.0f, u1, 1.0f, angle);
         }
 
-        if (bots[i].b_bullet.active) {
-            render_bullet(bots[i].b_bullet.x, bots[i].b_bullet.y, BULLET_WIDTH,
-                          BULLET_HEIGHT, bots[i].b_bullet.dirX, bots[i].b_bullet.dirY);
+        if (bot->b_bullet.active) {
+            render_bullet(bot->b_bullet.x, bot->b_bullet.y, BULLET_WIDTH,
+                          BULLET_HEIGHT, bot->b_bullet.dirX, bot->b_bullet.dirY);
         }
     }
 }

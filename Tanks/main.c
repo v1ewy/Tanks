@@ -20,6 +20,7 @@
 #include <levels.h>
 #include <texture.h>
 #include <score.h>
+#include <benchmark.h>
 #include "sound.h"
 #include "leaderboard.h"
 
@@ -28,6 +29,10 @@
 #define BORDER_WIDTH 16
 #define OUTER_SIZE (FIELD_SIZE + 2 * BORDER_WIDTH)
 #define SIMULATION_HZ 60
+#define BENCHMARK_WIDTH 1024
+#define BENCHMARK_HEIGHT 960
+#define BENCHMARK_WARMUP_SECONDS 3
+#define BENCHMARK_SAMPLE_SECONDS 15
 
 static const double simulationStep = 1.0 / SIMULATION_HZ;
 static const double maxFrameTime = 0.25;
@@ -410,6 +415,7 @@ void update_projection_and_field(GLuint projLoc, int width, int height)
     outerY = fieldY - BORDER_WIDTH;
     int dx = fieldX - oldFieldX;
     int dy = fieldY - oldFieldY;
+    benchmark_shift_view(dx, dy);
     player.x += dx;
     player.y += dy;
     sp_player.x += dx;
@@ -527,6 +533,103 @@ static void count_frame(FpsCounter* fps, double frameEnd)
     }
 }
 
+static void render_battlefield(const Bot* tanks, int count, double simulationTime,
+                               int showPlayer)
+{
+    float gray[4] = {0.5f, 0.5f, 0.5f, 1.0f};
+    draw_rect(outerX + OUTER_SIZE / 2.0f, outerY + OUTER_SIZE / 2.0f,
+              OUTER_SIZE, OUTER_SIZE, gray);
+    render_map();
+    render_base();
+    if (showPlayer)
+        render_player(simulationTime);
+    render_bots(tanks, count, simulationTime);
+    render_foliage();
+}
+
+static int run_benchmark(GLFWwindow* window)
+{
+    load_level(BENCHMARK_LEVEL_INDEX);
+    if (!benchmark_reset()) {
+        fprintf(stderr, "В тестовом уровне недостаточно свободных клеток\n");
+        return EXIT_FAILURE;
+    }
+
+    int width, height;
+    glfwGetFramebufferSize(window, &width, &height);
+    printf("Benchmark: %d bots, framebuffer %dx%d, %d s warmup, %d s sample\n",
+           BENCHMARK_BOT_COUNT, width, height, BENCHMARK_WARMUP_SECONDS,
+           BENCHMARK_SAMPLE_SECONDS);
+    fflush(stdout);
+
+    const unsigned long warmupTicks = BENCHMARK_WARMUP_SECONDS * SIMULATION_HZ;
+    const unsigned long totalTicks =
+        warmupTicks + BENCHMARK_SAMPLE_SECONDS * SIMULATION_HZ;
+    SimulationClock simulation = {0};
+    FpsCounter fps = {.text = "FPS: --"};
+    BenchmarkStats stats = {0};
+    unsigned long frames = 0;
+    double renderSeconds = 0.0;
+    double sampleStart = 0.0;
+    double frameEnd = 0.0;
+    double lastFrameTime = glfwGetTime();
+    char label[32];
+    snprintf(label, sizeof(label), "BENCHMARK - %d BOTS", BENCHMARK_BOT_COUNT);
+
+    while (simulation.ticks < totalTicks) {
+        glfwPollEvents();
+        if (glfwWindowShouldClose(window) || escapePressed) {
+            puts("Benchmark cancelled");
+            return EXIT_SUCCESS;
+        }
+
+        double frameStart = glfwGetTime();
+        simulation.accumulator += fmin(frameStart - lastFrameTime, maxFrameTime);
+        lastFrameTime = frameStart;
+        int measuring = simulation.ticks >= warmupTicks;
+        unsigned long phaseEnd = measuring ? totalTicks : warmupTicks;
+        while (simulation.ticks < phaseEnd &&
+               simulation.accumulator >= simulationStep) {
+            simulation.accumulator -= simulationStep;
+            simulation.ticks++;
+            double simulationTime = (double)simulation.ticks / SIMULATION_HZ;
+            benchmark_update((float)simulationStep, simulationTime,
+                             measuring ? &stats : NULL);
+        }
+
+        double drawStart = glfwGetTime();
+        glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
+        render_battlefield(benchmark_bots(), BENCHMARK_BOT_COUNT,
+                           (double)simulation.ticks / SIMULATION_HZ, 0);
+        render_text(fps.text, 16.0f, 34.0f, 0.65f, 1.0f, 1.0f, 1.0f);
+        render_text(label, 200.0f, 34.0f, 0.65f, 1.0f, 1.0f, 1.0f);
+        double drawEnd = glfwGetTime();
+        glfwSwapBuffers(window);
+        frameEnd = glfwGetTime();
+        count_frame(&fps, frameEnd);
+
+        if (measuring) {
+            frames++;
+            renderSeconds += drawEnd - drawStart;
+        } else {
+            sampleStart = frameEnd;
+        }
+    }
+
+    double elapsed = frameEnd - sampleStart;
+    printf("Frames: %lu in %.3f s; average FPS: %.2f; frame: %.3f ms\n",
+           frames, elapsed, frames / elapsed, 1000.0 * elapsed / frames);
+    printf("Render CPU: %.3f ms/frame\n", 1000.0 * renderSeconds / frames);
+    printf("A*: %u queries; %.3f ms total; %.3f us/query\n", stats.pathQueries,
+           1000.0 * stats.pathSeconds,
+           stats.pathQueries ? 1000000.0 * stats.pathSeconds / stats.pathQueries : 0.0);
+    printf("Teleports: %u\n", stats.teleports);
+    return EXIT_SUCCESS;
+}
+
+static void run_game(GLFWwindow* window);
+
 int main(int argc, char* argv[])
 {
     int benchmarkMode = argc == 2 && strcmp(argv[1], "--benchmark") == 0;
@@ -543,8 +646,14 @@ int main(int argc, char* argv[])
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-    GLFWwindow* window =
-        glfwCreateWindow(windowWidth, windowHeight, "ТАНКИ - Новый бой", NULL, NULL);
+    const char* title = "ТАНКИ - Новый бой";
+    if (benchmarkMode) {
+        windowWidth = BENCHMARK_WIDTH;
+        windowHeight = BENCHMARK_HEIGHT;
+        title = "Tanks - Benchmark";
+        glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);
+    }
+    GLFWwindow* window = glfwCreateWindow(windowWidth, windowHeight, title, NULL, NULL);
     if (!window) {
         fprintf(stderr, "Не удалось создать окно\n");
         glfwTerminate();
@@ -616,6 +725,31 @@ int main(int argc, char* argv[])
                 texModelLoc, texProjLoc, shaderProgramText, VAOText, VBOText,
                 projLocText, textColorLoc, fontTexture);
     levels_init();
+    int result = EXIT_SUCCESS;
+    if (benchmarkMode)
+        result = run_benchmark(window);
+    else
+        run_game(window);
+
+    glDeleteVertexArrays(1, &VAO);
+    glDeleteBuffers(1, &VBO);
+    glDeleteBuffers(1, &EBO);
+    glDeleteProgram(shaderProgram);
+    if (shaderProgramText)
+        glDeleteProgram(shaderProgramText);
+    if (fontTexture)
+        glDeleteTextures(1, &fontTexture);
+    if (VAOText)
+        glDeleteVertexArrays(1, &VAOText);
+    if (VBOText)
+        glDeleteBuffers(1, &VBOText);
+    glfwDestroyWindow(window);
+    glfwTerminate();
+    return result;
+}
+
+static void run_game(GLFWwindow* window)
+{
     sound_init();
     sound_play_music("menu_music");
     leaderboard_load();
@@ -822,14 +956,7 @@ int main(int argc, char* argv[])
 
         if (gameState == GAME_STATE_PLAYING || gameState == GAME_STATE_PAUSED) {
             double simulationTime = (double)simulation.ticks / SIMULATION_HZ;
-            float gray[4] = {0.5f, 0.5f, 0.5f, 1.0f};
-            draw_rect(outerX + OUTER_SIZE / 2.0f, outerY + OUTER_SIZE / 2.0f,
-                      OUTER_SIZE, OUTER_SIZE, gray);
-            render_map();
-            render_base();
-            render_player(simulationTime);
-            render_bots(simulationTime);
-            render_foliage();
+            render_battlefield(bots, MAX_BOTS, simulationTime, 1);
             render_controls_hud();
             if (gameState == GAME_STATE_PAUSED)
                 render_pause_menu();
@@ -858,20 +985,5 @@ int main(int argc, char* argv[])
     }
 
     leaderboard_free();
-    glDeleteVertexArrays(1, &VAO);
-    glDeleteBuffers(1, &VBO);
-    glDeleteBuffers(1, &EBO);
-    glDeleteProgram(shaderProgram);
-    if (shaderProgramText)
-        glDeleteProgram(shaderProgramText);
-    if (fontTexture)
-        glDeleteTextures(1, &fontTexture);
-    if (VAOText)
-        glDeleteVertexArrays(1, &VAOText);
-    if (VBOText)
-        glDeleteBuffers(1, &VBOText);
     sound_cleanup();
-    glfwDestroyWindow(window);
-    glfwTerminate();
-    return 0;
 }

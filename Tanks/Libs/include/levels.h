@@ -5,6 +5,7 @@
 #include <bots.h>
 
 #define TOTAL_LEVELS 3
+#define BENCHMARK_LEVEL_INDEX TOTAL_LEVELS
 #define MAX_LEVEL_BOTS 20
 
 typedef struct {
@@ -21,7 +22,7 @@ typedef struct {
     int botCurrent;
 } Level;
 
-extern Level levels[TOTAL_LEVELS];
+extern Level levels[TOTAL_LEVELS + 1];
 extern int botQueueIndex;
 extern int currentLevelIndex;
 
