@@ -22,6 +22,7 @@ typedef struct {
 
 int tank_can_move(float x, float y, float size, int botIndex);
 BulletHit find_bullet_hit(const Bullet* bullet, int owner, float duration);
+int bullet_line_clear_of_walls(const Bullet* bullet, float duration);
 int find_bullet_pair_hit(const Bullet* a, const Bullet* b, float duration, float* time);
 void apply_bullet_hit(const Bullet* bullet, int owner, BulletHit hit,
                       double currentTime);

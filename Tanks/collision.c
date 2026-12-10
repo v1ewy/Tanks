@@ -173,7 +173,8 @@ static float field_exit_time(Aabb shot, float vx, float vy)
     return fminf(xTime, yTime);
 }
 
-static void find_bullet_map_hit(Aabb shot, float vx, float vy, BulletHit* hit)
+static void find_bullet_map_hit(Aabb shot, float vx, float vy, int includeWood,
+                                BulletHit* hit)
 {
     record_hit(hit, BULLET_HIT_SOLID, 0, field_exit_time(shot, vx, vy));
     CellRange cells = covered_cells(shot, vx * hit->time, vy * hit->time);
@@ -182,7 +183,7 @@ static void find_bullet_map_hit(Aabb shot, float vx, float vy, BulletHit* hit)
             if (map[y][x] == 2) {
                 test_bullet_target(shot, vx, vy, tile_bounds(x, y),
                                    BULLET_HIT_SOLID, 0, hit);
-            } else if (map[y][x] == 5) {
+            } else if (includeWood && map[y][x] == 5) {
                 test_bullet_target(shot, vx, vy, wood_bounds(x, y),
                                    BULLET_HIT_WOOD, y * GRID_SIZE + x, hit);
             }
@@ -219,9 +220,17 @@ BulletHit find_bullet_hit(const Bullet* bullet, int owner, float duration)
     float vx = bullet->dirX * BULLET_SPEED;
     float vy = bullet->dirY * BULLET_SPEED;
     BulletHit hit = {BULLET_HIT_NONE, duration, 0};
-    find_bullet_map_hit(shot, vx, vy, &hit);
+    find_bullet_map_hit(shot, vx, vy, 1, &hit);
     find_bullet_object_hit(shot, vx, vy, owner, &hit);
     return hit;
+}
+
+int bullet_line_clear_of_walls(const Bullet* bullet, float duration)
+{
+    BulletHit hit = {BULLET_HIT_NONE, duration, 0};
+    find_bullet_map_hit(bullet_bounds(bullet), bullet->dirX * BULLET_SPEED,
+                        bullet->dirY * BULLET_SPEED, 0, &hit);
+    return hit.type == BULLET_HIT_NONE;
 }
 
 int find_bullet_pair_hit(const Bullet* a, const Bullet* b, float duration, float* time)

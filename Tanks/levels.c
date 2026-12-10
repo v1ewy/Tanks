@@ -192,21 +192,7 @@ void load_level(int index)
     }
 
     bots_reset_spawn_timer();
-    for (int i = 0; i < MAX_BOTS; i++) {
-        bots[i].active = 0;
-        bots[i].deathTime = 0;
-        bots[i].b_bullet.active = 0;
-        bots[i].targetCellX = -1;
-        bots[i].targetCellY = -1;
-        bots[i].hp = 1;
-        bots[i].invincibleTimer = 0.0f;
-        bots[i].flashTimer = 0;
-        bots[i].collisionStuckTimer = 0.0;
-        bots[i].detourAttempt = 0;
-        bots[i].forbidI = -1;
-        bots[i].forbidJ = -1;
-        bots[i].forbidTicks = 0;
-    }
+    memset(bots, 0, sizeof(bots));
 
     for (int j = 0; j < GRID_SIZE; j++) {
         for (int i = 0; i < GRID_SIZE; i++) {

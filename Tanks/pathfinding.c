@@ -1,7 +1,6 @@
 #include <pathfinding.h>
 #include <map.h>
 #include <string.h>
-#include <stdlib.h>
 
 enum { PF_CLOSED = -1, PF_UNSEEN = 0 };
 
@@ -15,6 +14,11 @@ typedef struct {
     int cells[PF_MAX_NODES + 1];
     int count;
 } PFHeap;
+
+typedef struct {
+    PFPoint min, max;
+    const unsigned char* cells;
+} PFGoals;
 
 static PFNode nodes[PF_MAX_NODES];
 
@@ -82,28 +86,28 @@ static float tile_cost(int x, int y, int canBreakWood)
     return 1.0f;
 }
 
-static float heuristic(int x, int y, int gx, int gy)
+static float heuristic(int x, int y, PFGoals goals)
 {
-    return (float)(abs(x - gx) + abs(y - gy));
+    int dx = x < goals.min.x ? goals.min.x - x : (x > goals.max.x ? x - goals.max.x : 0);
+    int dy = y < goals.min.y ? goals.min.y - y : (y > goals.max.y ? y - goals.max.y : 0);
+    return (float)(dx + dy);
 }
 
-PFPoint pathfind_next_step(int fromX, int fromY, int toX, int toY, int canBreakWood)
+static int in_grid(PFPoint point)
+{
+    return point.x >= 0 && point.x < GRID_SIZE && point.y >= 0 && point.y < GRID_SIZE;
+}
+
+static PFPoint search(PFPoint from, PFGoals goals, const unsigned char* blocked,
+                      int canBreakWood)
 {
     PFPoint fail = {-1, -1};
-
-    if (fromX == toX && fromY == toY)
-        return fail;
-    if (toX < 0 || toX >= GRID_SIZE || toY < 0 || toY >= GRID_SIZE)
-        return fail;
-    if (fromX < 0 || fromX >= GRID_SIZE || fromY < 0 || fromY >= GRID_SIZE)
-        return fail;
-
     memset(nodes, 0, sizeof(nodes));
-    int start = fromY * GRID_SIZE + fromX;
-    int goal = toY * GRID_SIZE + toX;
+    int start = from.y * GRID_SIZE + from.x;
+    int singleGoal = goals.min.y * GRID_SIZE + goals.min.x;
     PFHeap open;
     open.count = 0;
-    nodes[start].f = heuristic(fromX, fromY, toX, toY);
+    nodes[start].f = heuristic(from.x, from.y, goals);
     heap_push_or_decrease(&open, start);
 
     int dx4[] = {1, -1, 0, 0};
@@ -111,8 +115,9 @@ PFPoint pathfind_next_step(int fromX, int fromY, int toX, int toY, int canBreakW
 
     while (open.count > 0) {
         int cell = heap_pop_min(&open);
-        if (cell == goal) {
-            while (nodes[cell].parent != start)
+        int isGoal = goals.cells ? goals.cells[cell] : cell == singleGoal;
+        if (isGoal && (!blocked || !blocked[cell])) {
+            while (cell != start && nodes[cell].parent != start)
                 cell = nodes[cell].parent;
             return (PFPoint){cell % GRID_SIZE, cell / GRID_SIZE};
         }
@@ -127,7 +132,7 @@ PFPoint pathfind_next_step(int fromX, int fromY, int toX, int toY, int canBreakW
                 continue;
             int next = ny * GRID_SIZE + nx;
             PFNode* node = &nodes[next];
-            if (node->heapIndex == PF_CLOSED)
+            if (node->heapIndex == PF_CLOSED || (blocked && blocked[next]))
                 continue;
 
             float cost = tile_cost(nx, ny, canBreakWood);
@@ -138,7 +143,7 @@ PFPoint pathfind_next_step(int fromX, int fromY, int toX, int toY, int canBreakW
 
             if (node->heapIndex == PF_UNSEEN || newG < node->g) {
                 node->g = newG;
-                node->f = newG + heuristic(nx, ny, toX, toY);
+                node->f = newG + heuristic(nx, ny, goals);
                 node->parent = cell;
                 heap_push_or_decrease(&open, next);
             }
@@ -146,4 +151,36 @@ PFPoint pathfind_next_step(int fromX, int fromY, int toX, int toY, int canBreakW
     }
 
     return fail;
+}
+
+PFPoint pathfind_next_step(int fromX, int fromY, int toX, int toY, int canBreakWood)
+{
+    PFPoint from = {fromX, fromY};
+    PFPoint goal = {toX, toY};
+    if (!in_grid(from) || !in_grid(goal) || (fromX == toX && fromY == toY))
+        return (PFPoint){-1, -1};
+    return search(from, (PFGoals){goal, goal, NULL}, NULL, canBreakWood);
+}
+
+PFPoint pathfind_attack_step(PFPoint start, const unsigned char goals[PF_MAX_NODES],
+                             const unsigned char blocked[PF_MAX_NODES])
+{
+    PFGoals set = {{GRID_SIZE, GRID_SIZE}, {-1, -1}, goals};
+    for (int i = 0; i < PF_MAX_NODES; i++) {
+        if (!goals[i] || blocked[i])
+            continue;
+        int x = i % GRID_SIZE;
+        int y = i / GRID_SIZE;
+        if (x < set.min.x)
+            set.min.x = x;
+        if (x > set.max.x)
+            set.max.x = x;
+        if (y < set.min.y)
+            set.min.y = y;
+        if (y > set.max.y)
+            set.max.y = y;
+    }
+    if (!in_grid(start) || set.max.x < 0)
+        return (PFPoint){-1, -1};
+    return search(start, set, blocked, 1);
 }

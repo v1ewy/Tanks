@@ -1,22 +1,28 @@
 #include <math.h>
 #include <stdlib.h>
-#include <stdio.h>
 #include <string.h>
 
 #include <bots.h>
-#include <player.h>
 #include <collision.h>
+#include <levels.h>
 #include <map.h>
 #include <pathfinding.h>
-#include <levels.h>
+#include <player.h>
 #include "sound.h"
+
+typedef struct {
+    float x, y;
+    float width, height;
+    BulletHitType type;
+} AttackTarget;
 
 Bot bots[MAX_BOTS];
 Base gBase;
 Spawner sp_bots[GRID_SIZE * GRID_SIZE];
-static int g_hound_saved[GRID_SIZE][GRID_SIZE];
-static int g_hound_blocked = 0;
 static double nextSpawnTime;
+static const double routeRetryDelay = 0.25;
+static const double stuckDelay = 0.4;
+static const double avoidCellDelay = 0.75;
 
 void base_init(int fieldX, int fieldY)
 {
@@ -47,315 +53,293 @@ static float bot_speed(BotType type)
     }
 }
 
-static int bot_hp(BotType type)
+static PFPoint cell_at(float x, float y)
 {
-    return (type == BOT_ARMORED) ? 3 : 1;
+    return (PFPoint){(int)floorf((x - fieldX) / CELL_SIZE),
+                     (int)floorf((y - fieldY) / CELL_SIZE)};
 }
 
-static int world_to_grid(float worldPos, int fieldOrigin)
+static float cell_center(int cell, int origin)
 {
-    return (int)((worldPos - fieldOrigin) / CELL_SIZE);
+    return origin + (cell + 0.5f) * CELL_SIZE;
 }
 
-static float grid_to_world(int cell, int fieldOrigin)
+static int in_grid(int x, int y)
 {
-    return fieldOrigin + cell * CELL_SIZE + CELL_SIZE / 2.0f;
+    return x >= 0 && x < GRID_SIZE && y >= 0 && y < GRID_SIZE;
 }
 
-static int bot_aligned_with_player(Bot* b, float* sdx, float* sdy)
+static AttackTarget base_target(void)
 {
-    float dx = player.x - b->x;
-    float dy = player.y - b->y;
-    float tolerance = CELL_SIZE / 4.0f;
+    return (AttackTarget){gBase.x, gBase.y, gBase.width, gBase.height, BULLET_HIT_BASE};
+}
 
-    if (fabsf(dx) > fabsf(dy)) {
-        if (fabsf(dy) <= tolerance) {
-            *sdx = (dx > 0) ? 1.0f : -1.0f;
-            *sdy = 0.0f;
-            return 1;
-        }
+static AttackTarget player_target(void)
+{
+    return (AttackTarget){player.x, player.y, PLAYER_SIZE, PLAYER_SIZE, BULLET_HIT_PLAYER};
+}
+
+static int aim_shot(float x, float y, AttackTarget target, Bullet* shot, float* duration)
+{
+    float dx = target.x - x;
+    float dy = target.y - y;
+    float forward;
+    float dirX = 0.0f;
+    float dirY = 0.0f;
+    if (fabsf(dx) >= fabsf(dy)) {
+        if (fabsf(dy) >= (target.height + BULLET_HEIGHT) / 2.0f)
+            return 0;
+        dirX = dx > 0.0f ? 1.0f : -1.0f;
+        forward = fabsf(dx);
     } else {
-        if (fabsf(dx) <= tolerance) {
-            *sdx = 0.0f;
-            *sdy = (dy > 0) ? 1.0f : -1.0f;
-            return 1;
-        }
+        if (fabsf(dx) >= (target.width + BULLET_HEIGHT) / 2.0f)
+            return 0;
+        dirY = dy > 0.0f ? 1.0f : -1.0f;
+        forward = fabsf(dy);
     }
-    return 0;
-}
+    if (forward < BOT_SIZE / 2.0f)
+        return 0;
 
-static int bot_has_clear_shot(Bot* b, float sdx, float sdy, int fieldX, int fieldY)
-{
-    int bi = world_to_grid(b->x, fieldX);
-    int bj = world_to_grid(b->y, fieldY);
-    int pi = world_to_grid(player.x, fieldX);
-    int pj = world_to_grid(player.y, fieldY);
-
-    if (sdx != 0) {
-        int minI = (bi < pi) ? bi : pi;
-        int maxI = (bi > pi) ? bi : pi;
-        for (int i = minI + 1; i < maxI; i++)
-            if (map[bj][i] == 2 || map[bj][i] == 3)
-                return 0;
-    } else {
-        int minJ = (bj < pj) ? bj : pj;
-        int maxJ = (bj > pj) ? bj : pj;
-        for (int j = minJ + 1; j < maxJ; j++)
-            if (map[j][bi] == 2 || map[j][bi] == 3)
-                return 0;
-    }
+    *shot = (Bullet){.x = x + dirX * BOT_SIZE / 2.0f,
+                     .y = y + dirY * BOT_SIZE / 2.0f,
+                     .dirX = dirX, .dirY = dirY, .active = 1};
+    *duration = (forward - BOT_SIZE / 2.0f) / BULLET_SPEED;
     return 1;
 }
 
-static int bot_has_clear_shot_to(Bot* b, float tx, float ty, float sdx, float sdy,
-                                 int fieldX, int fieldY)
+static int shot_ready(const Bot* bot, double currentTime)
 {
-    int bi = world_to_grid(b->x, fieldX);
-    int bj = world_to_grid(b->y, fieldY);
-    int ti = world_to_grid(tx, fieldX);
-    int tj = world_to_grid(ty, fieldY);
-
-    if (sdx != 0) {
-        int minI = (bi < ti) ? bi : ti;
-        int maxI = (bi > ti) ? bi : ti;
-        for (int i = minI + 1; i < maxI; i++)
-            if (map[bj][i] == 2 || map[bj][i] == 3)
-                return 0;
-    } else {
-        int minJ = (bj < tj) ? bj : tj;
-        int maxJ = (bj > tj) ? bj : tj;
-        for (int j = minJ + 1; j < maxJ; j++)
-            if (map[j][bi] == 2 || map[j][bi] == 3)
-                return 0;
-    }
-    return 1;
+    float delay = bot->type == BOT_ARMORED ? BOT_ARMORED_SHOOT_DELAY : BOT_SHOOT_DELAY;
+    return !bot->b_bullet.active && currentTime - bot->b_bullet.lastShootTime >= delay;
 }
 
-static void bot_try_shoot_player(Bot* b, float tx, float ty, double currentTime)
+static void fire(Bot* bot, Bullet shot, double currentTime)
 {
-    if (b->b_bullet.active)
-        return;
-
-    float shoot_delay =
-        (b->type == BOT_ARMORED) ? BOT_ARMORED_SHOOT_DELAY : BOT_SHOOT_DELAY;
-    if (currentTime - b->b_bullet.lastShootTime < shoot_delay)
-        return;
-
-    if (currentTime - b->lastDirChangeTime < BOT_TURN_DELAY)
-        return;
-
-    float dx = tx - b->x;
-    float dy = ty - b->y;
-
-    float sdx = 0.0f, sdy = 0.0f;
-    if (fabsf(dx) > fabsf(dy))
-        sdx = (dx > 0) ? 1.0f : -1.0f;
-    else
-        sdy = (dy > 0) ? 1.0f : -1.0f;
-
-    b->faceX = sdx;
-    b->faceY = sdy;
-
-    b->b_bullet.dirX = sdx;
-    b->b_bullet.dirY = sdy;
-    b->b_bullet.active = 1;
-    b->b_bullet.x = b->x + sdx * BOT_SIZE / 2.0f;
-    b->b_bullet.y = b->y + sdy * BOT_SIZE / 2.0f;
-    b->b_bullet.lastShootTime = currentTime;
+    shot.lastShootTime = currentTime;
+    bot->b_bullet = shot;
+    bot->faceX = shot.dirX;
+    bot->faceY = shot.dirY;
     sound_play("bot_shoot");
 }
 
-static void bot_try_shoot_at(Bot* b, float tx, float ty, double currentTime)
+static int attack_line(const Bullet* shot, int index, float duration,
+                       BulletHitType target)
 {
-    if (b->b_bullet.active)
+    BulletHit hit = find_bullet_hit(shot, index, duration);
+    return hit.type == target ||
+           (hit.type == BULLET_HIT_WOOD && bullet_line_clear_of_walls(shot, duration));
+}
+
+static void try_attack(Bot* bot, int index, AttackTarget target, double currentTime)
+{
+    if (!shot_ready(bot, currentTime))
         return;
 
-    float shoot_delay =
-        (b->type == BOT_ARMORED) ? BOT_ARMORED_SHOOT_DELAY : BOT_SHOOT_DELAY;
-    if (currentTime - b->b_bullet.lastShootTime < shoot_delay)
-        return;
-
-    float dx = tx - b->x;
-    float dy = ty - b->y;
-
-    float sdx = 0.0f, sdy = 0.0f;
-    if (fabsf(dx) > fabsf(dy))
-        sdx = (dx > 0) ? 1.0f : -1.0f;
-    else
-        sdy = (dy > 0) ? 1.0f : -1.0f;
-
-    b->faceX = sdx;
-    b->faceY = sdy;
-
-    b->b_bullet.dirX = sdx;
-    b->b_bullet.dirY = sdy;
-    b->b_bullet.active = 1;
-    b->b_bullet.x = b->x + sdx * BOT_SIZE / 2.0f;
-    b->b_bullet.y = b->y + sdy * BOT_SIZE / 2.0f;
-    b->b_bullet.lastShootTime = currentTime;
-    sound_play("bot_shoot");
+    Bullet shot;
+    float duration;
+    if (aim_shot(bot->x, bot->y, target, &shot, &duration) &&
+        attack_line(&shot, index, duration, target.type))
+        fire(bot, shot, currentTime);
 }
 
 static void spawn_next_bot(Spawner* spawnPoints, int spawnCount, double currentTime)
 {
-    if (spawnCount <= 0)
+    const Level* level = &levels[currentLevelIndex];
+    if (spawnCount <= 0 || botQueueIndex >= level->botCount)
         return;
 
-    Level* lvl = &levels[currentLevelIndex];
-    if (botQueueIndex >= lvl->botCount)
-        return;
-
-    int activeCount = 0;
-    for (int i = 0; i < MAX_BOTS; i++)
-        if (bots[i].active)
-            activeCount++;
-    if (activeCount >= MAX_BOTS)
-        return;
-
-    BotWave* wave = &lvl->botQueue[botQueueIndex];
-
-    int spIdx = wave->spawnPointIndex;
-    if (spIdx >= spawnCount)
-        spIdx = 0;
-
-    for (int k = 0; k < MAX_BOTS; k++) {
-        if (!bots[k].active)
-            continue;
-        float dx = fabsf(bots[k].x - spawnPoints[spIdx].x);
-        float dy = fabsf(bots[k].y - spawnPoints[spIdx].y);
-        if (dx < BOT_SIZE && dy < BOT_SIZE)
+    const BotWave* wave = &level->botQueue[botQueueIndex];
+    int spawnIndex = wave->spawnPointIndex;
+    if (spawnIndex < 0 || spawnIndex >= spawnCount)
+        spawnIndex = 0;
+    Spawner spawn = spawnPoints[spawnIndex];
+    for (int i = 0; i < MAX_BOTS; i++) {
+        if (bots[i].active && fabsf(bots[i].x - spawn.x) < BOT_SIZE &&
+            fabsf(bots[i].y - spawn.y) < BOT_SIZE)
             return;
     }
 
     for (int i = 0; i < MAX_BOTS; i++) {
-        if (!bots[i].active &&
-            (bots[i].deathTime == 0 ||
-             currentTime - bots[i].deathTime >= BOT_SPAWN_INTERVAL)) {
-            bots[i].x = spawnPoints[spIdx].x;
-            bots[i].y = spawnPoints[spIdx].y;
-            bots[i].type = wave->type;
-            bots[i].speed = bot_speed(wave->type);
-            bots[i].hp = bot_hp(wave->type);
-            bots[i].dirX = 0.0f;
-            bots[i].dirY = 0.0f;
-            bots[i].active = 1;
-            bots[i].invincibleTimer = INVINCIBLE_DURATION;
-            bots[i].flashTimer = 0;
-            bots[i].deathTime = 0.0;
-            bots[i].stuckTimer = currentTime;
-            bots[i].collisionStuckTimer = currentTime;
-            bots[i].detourAttempt = 0;
-            bots[i].forbidI = -1;
-            bots[i].forbidJ = -1;
-            bots[i].forbidTicks = 0;
-            bots[i].lastDirChangeTime = currentTime;
-            bots[i].b_bullet.active = 0;
-            bots[i].b_bullet.lastShootTime = currentTime;
-            bots[i].targetCellX = -1;
-            bots[i].targetCellY = -1;
-            bots[i].animFrame = 0;
-            bots[i].lastAnimTime = currentTime;
-            bots[i].faceX = 0.0f;
-            bots[i].faceY = -1.0f;
+        Bot* bot = &bots[i];
+        if (bot->active || (bot->deathTime != 0.0 &&
+                            currentTime - bot->deathTime < BOT_SPAWN_INTERVAL))
+            continue;
 
-            switch (wave->type) {
-                case BOT_ARMORED:
-                    bots[i].typeData.armored.hitCount = 0;
-                    bots[i].typeData.armored.armorIntegrity = 3;
-                    break;
-                case BOT_HOUND:
-                    bots[i].typeData.hound.rushingToBase = 1;
-                    bots[i].typeData.hound.ignorePlayer = 1;
-                    break;
-                default:
-                    bots[i].typeData.hunter.lastSeenX = player.x;
-                    bots[i].typeData.hunter.lastSeenY = player.y;
-                    break;
-            }
+        *bot = (Bot){.b_bullet = {.lastShootTime = currentTime},
+                     .x = spawn.x, .y = spawn.y, .faceY = -1.0f,
+                     .speed = bot_speed(wave->type), .active = 1,
+                     .invincibleTimer = INVINCIBLE_DURATION,
+                     .lastMoveTime = currentTime, .type = wave->type,
+                     .hp = wave->type == BOT_ARMORED ? 3 : 1,
+                     .targetCellX = -1, .targetCellY = -1,
+                     .lastAnimTime = currentTime, .lastDirChangeTime = currentTime};
+        botQueueIndex++;
+        return;
+    }
+}
 
-            botQueueIndex++;
+static void block_occupied_cells(unsigned char* blocked, float x, float y,
+                                 float width, float height)
+{
+    PFPoint center = cell_at(x, y);
+    for (int row = center.y - 1; row <= center.y + 1; row++) {
+        for (int col = center.x - 1; col <= center.x + 1; col++) {
+            if (in_grid(col, row) &&
+                fabsf(cell_center(col, fieldX) - x) < (BOT_SIZE + width) / 2.0f &&
+                fabsf(cell_center(row, fieldY) - y) < (BOT_SIZE + height) / 2.0f)
+                blocked[row * GRID_SIZE + col] = 1;
+        }
+    }
+}
+
+static PFPoint path_to_attack(PFPoint start, AttackTarget target, int index,
+                              const unsigned char* blocked)
+{
+    unsigned char goals[PF_MAX_NODES] = {0};
+    for (int y = 0; y < GRID_SIZE; y++) {
+        for (int x = 0; x < GRID_SIZE; x++) {
+            int cell = y * GRID_SIZE + x;
+            int tile = map[y][x];
+            if (blocked[cell] || tile == 2 || tile == 3 || tile == 5)
+                continue;
+            Bullet shot;
+            float duration;
+            if (!aim_shot(cell_center(x, fieldX), cell_center(y, fieldY), target,
+                          &shot, &duration))
+                continue;
+            if (attack_line(&shot, index, duration, target.type))
+                goals[cell] = 1;
+        }
+    }
+    return pathfind_attack_step(start, goals, blocked);
+}
+
+static PFPoint choose_next_cell(const Bot* bot, int index, PFPoint start,
+                                double currentTime)
+{
+    unsigned char blocked[PF_MAX_NODES] = {0};
+    block_occupied_cells(blocked, gBase.x, gBase.y, gBase.width, gBase.height);
+    if (!player.dead)
+        block_occupied_cells(blocked, player.x, player.y, PLAYER_SIZE, PLAYER_SIZE);
+    for (int i = 0; i < MAX_BOTS; i++) {
+        if (i != index && bots[i].active)
+            block_occupied_cells(blocked, bots[i].x, bots[i].y, BOT_SIZE, BOT_SIZE);
+    }
+    if (currentTime < bot->avoidCellUntil &&
+        in_grid(bot->avoidedCellX, bot->avoidedCellY))
+        blocked[bot->avoidedCellY * GRID_SIZE + bot->avoidedCellX] = 1;
+
+    if (bot->type == BOT_HUNTER && !player.dead) {
+        PFPoint next = path_to_attack(start, player_target(), index, blocked);
+        if (next.x >= 0)
+            return next;
+    }
+
+    if (bot->type == BOT_HOUND && !player.dead) {
+        PFPoint playerCell = cell_at(player.x, player.y);
+        if (abs(start.x - playerCell.x) > 2 || abs(start.y - playerCell.y) > 2) {
+            unsigned char preferred[PF_MAX_NODES];
+            memcpy(preferred, blocked, sizeof(preferred));
+            for (int y = playerCell.y - 2; y <= playerCell.y + 2; y++)
+                for (int x = playerCell.x - 2; x <= playerCell.x + 2; x++)
+                    if (in_grid(x, y))
+                        preferred[y * GRID_SIZE + x] = 1;
+            PFPoint next = path_to_attack(start, base_target(), index, preferred);
+            if (next.x >= 0)
+                return next;
+        }
+    }
+    return path_to_attack(start, base_target(), index, blocked);
+}
+
+static void clear_waypoint(Bot* bot)
+{
+    bot->targetCellX = -1;
+    bot->targetCellY = -1;
+    bot->dirX = 0.0f;
+    bot->dirY = 0.0f;
+}
+
+static void avoid_waypoint(Bot* bot, double currentTime)
+{
+    bot->avoidedCellX = bot->targetCellX;
+    bot->avoidedCellY = bot->targetCellY;
+    bot->avoidCellUntil = currentTime + avoidCellDelay;
+    bot->nextRouteTime = currentTime + routeRetryDelay;
+    clear_waypoint(bot);
+}
+
+static void clear_wood_on_route(Bot* bot, int index, double currentTime)
+{
+    bot->dirX = 0.0f;
+    bot->dirY = 0.0f;
+    if (!shot_ready(bot, currentTime))
+        return;
+
+    int x = bot->targetCellX;
+    int y = bot->targetCellY;
+    const Wood* wood = &woods[y][x];
+    AttackTarget target = {wood->x, wood->y, wood->width, wood->height, BULLET_HIT_WOOD};
+    Bullet shot;
+    float duration;
+    if (aim_shot(bot->x, bot->y, target, &shot, &duration)) {
+        BulletHit hit = find_bullet_hit(&shot, index, duration);
+        if (hit.type == BULLET_HIT_WOOD && hit.target == y * GRID_SIZE + x) {
+            fire(bot, shot, currentTime);
             return;
         }
     }
+    avoid_waypoint(bot, currentTime);
 }
 
-static void hound_apply_block(int fieldX, int fieldY, int botI, int botJ)
+static void move_bot(Bot* bot, int index, float step, double currentTime)
 {
-    int pi = world_to_grid(player.x, fieldX);
-    int pj = world_to_grid(player.y, fieldY);
-
-    memset(g_hound_saved, -1, sizeof(g_hound_saved));
-    for (int dj = -2; dj <= 2; dj++) {
-        for (int di = -2; di <= 2; di++) {
-            int ni = pi + di, nj = pj + dj;
-            if (ni < 0 || ni >= GRID_SIZE || nj < 0 || nj >= GRID_SIZE)
-                continue;
-            if (ni == botI && nj == botJ)
-                continue;
-            if (map[nj][ni] == 0 || map[nj][ni] == 4 || map[nj][ni] == 6) {
-                g_hound_saved[nj][ni] = map[nj][ni];
-                map[nj][ni] = 2;
-            }
+    if (bot->targetCellX < 0) {
+        if (currentTime < bot->nextRouteTime)
+            return;
+        PFPoint start = cell_at(bot->x, bot->y);
+        PFPoint next = choose_next_cell(bot, index, start, currentTime);
+        if (next.x < 0 || (bot->x == cell_center(next.x, fieldX) &&
+                           bot->y == cell_center(next.y, fieldY))) {
+            bot->nextRouteTime = currentTime + routeRetryDelay;
+            return;
         }
+        bot->targetCellX = next.x;
+        bot->targetCellY = next.y;
+        bot->lastMoveTime = currentTime;
     }
-    g_hound_blocked = 1;
-}
 
-static void hound_remove_block(void)
-{
-    if (!g_hound_blocked)
+    if (map[bot->targetCellY][bot->targetCellX] == 5) {
+        clear_wood_on_route(bot, index, currentTime);
         return;
-    for (int j = 0; j < GRID_SIZE; j++)
-        for (int i = 0; i < GRID_SIZE; i++)
-            if (g_hound_saved[j][i] != -1)
-                map[j][i] = g_hound_saved[j][i];
-    g_hound_blocked = 0;
-}
-
-static int pick_detour_cell(int fromI, int fromJ, int forbidI, int forbidJ, int* outI,
-                            int* outJ)
-{
-    int candidates[4][2];
-    int count = 0;
-    int dxi[] = {1, -1, 0, 0};
-    int dyi[] = {0, 0, 1, -1};
-
-    for (int d = 0; d < 4; d++) {
-        int ni = fromI + dxi[d];
-        int nj = fromJ + dyi[d];
-        if (ni < 0 || ni >= GRID_SIZE || nj < 0 || nj >= GRID_SIZE)
-            continue;
-        if (ni == forbidI && nj == forbidJ)
-            continue;
-        int t = map[nj][ni];
-        if (t == 0 || t == 4 || t == 5) {
-            candidates[count][0] = ni;
-            candidates[count][1] = nj;
-            count++;
-        }
     }
 
-    if (count == 0) {
-        for (int d = 0; d < 4; d++) {
-            int ni = fromI + dxi[d];
-            int nj = fromJ + dyi[d];
-            if (ni < 0 || ni >= GRID_SIZE || nj < 0 || nj >= GRID_SIZE)
-                continue;
-            int t = map[nj][ni];
-            if (t == 0 || t == 4 || t == 5) {
-                candidates[count][0] = ni;
-                candidates[count][1] = nj;
-                count++;
-            }
-        }
+    float targetX = cell_center(bot->targetCellX, fieldX);
+    float targetY = cell_center(bot->targetCellY, fieldY);
+    float maxTravel = bot->speed * step;
+    float dx = targetX - bot->x;
+    float dy = targetY - bot->y;
+    float moveX = fminf(maxTravel, fmaxf(-maxTravel, dx));
+    float moveY = dx == 0.0f ? fminf(maxTravel, fmaxf(-maxTravel, dy)) : 0.0f;
+    float nextX = bot->x + moveX;
+    float nextY = bot->y + moveY;
+    if (!tank_can_move(nextX, nextY, BOT_SIZE, index)) {
+        if (currentTime - bot->lastMoveTime >= stuckDelay)
+            avoid_waypoint(bot, currentTime);
+        return;
     }
 
-    if (count == 0)
-        return 0;
-    int r = rand() % count;
-    *outI = candidates[r][0];
-    *outJ = candidates[r][1];
-    return 1;
+    float dirX = (float)((moveX > 0.0f) - (moveX < 0.0f));
+    float dirY = (float)((moveY > 0.0f) - (moveY < 0.0f));
+    if (dirX != bot->dirX || dirY != bot->dirY)
+        bot->lastDirChangeTime = currentTime;
+    bot->x = nextX;
+    bot->y = nextY;
+    bot->dirX = bot->faceX = dirX;
+    bot->dirY = bot->faceY = dirY;
+    bot->lastMoveTime = currentTime;
+    if (nextX == targetX && nextY == targetY)
+        clear_waypoint(bot);
 }
 
 void bots_reset_spawn_timer(void)
@@ -363,284 +347,36 @@ void bots_reset_spawn_timer(void)
     nextSpawnTime = 0.0;
 }
 
-void bots_update(float deltaTime, double currentTime, int fieldX, int fieldY,
-                 int fieldSize, Spawner* spawnPoints, int spawnCount)
+void bots_update(float deltaTime, double currentTime, Spawner* spawnPoints,
+                 int spawnCount)
 {
     if (!gBase.alive)
         return;
-
     if (currentTime >= nextSpawnTime) {
         spawn_next_bot(spawnPoints, spawnCount, currentTime);
         nextSpawnTime = currentTime + BOT_SPAWN_INTERVAL;
     }
 
-    float halfB = BOT_SIZE / 2.0f;
-    float minXb = fieldX + halfB;
-    float maxXb = fieldX + fieldSize - halfB;
-    float minYb = fieldY + halfB;
-    float maxYb = fieldY + fieldSize - halfB;
-
     for (int i = 0; i < MAX_BOTS; i++) {
-        if (!bots[i].active)
+        Bot* bot = &bots[i];
+        if (!bot->active)
             continue;
 
-        if (bots[i].invincibleTimer > 0.0f) {
-            bots[i].invincibleTimer -= deltaTime;
-            if (bots[i].invincibleTimer < 0.0f)
-                bots[i].invincibleTimer = 0.0f;
-        }
-        if (bots[i].flashTimer > 0)
-            bots[i].flashTimer--;
+        bot->invincibleTimer = fmaxf(0.0f, bot->invincibleTimer - deltaTime);
+        if (bot->flashTimer > 0)
+            bot->flashTimer--;
 
-        if (bots[i].forbidTicks > 0) {
-            bots[i].forbidTicks--;
-            if (bots[i].forbidTicks == 0) {
-                bots[i].forbidI = -1;
-                bots[i].forbidJ = -1;
-            }
-        }
+        move_bot(bot, i, deltaTime, currentTime);
+        if (bot->type != BOT_HOUND && !player.dead &&
+            currentTime - bot->lastDirChangeTime >= BOT_TURN_DELAY)
+            try_attack(bot, i, player_target(), currentTime);
+        try_attack(bot, i, base_target(), currentTime);
 
-        if (bots[i].type == BOT_ARMORED) {
-            bots[i].typeData.armored.armorIntegrity = bots[i].hp;
-        } else if (bots[i].type == BOT_HUNTER || bots[i].type == BOT_NORMAL) {
-            if (!player.dead) {
-                bots[i].typeData.hunter.lastSeenX = player.x;
-                bots[i].typeData.hunter.lastSeenY = player.y;
-            }
-        }
-
-        int bi = world_to_grid(bots[i].x, fieldX);
-        int bj = world_to_grid(bots[i].y, fieldY);
-
-        int goalI, goalJ;
-        switch (bots[i].type) {
-            case BOT_HOUND:
-                goalI = world_to_grid(gBase.x, fieldX);
-                goalJ = world_to_grid(gBase.y, fieldY);
-                break;
-            case BOT_HUNTER:
-                goalI = world_to_grid(player.x, fieldX);
-                goalJ = world_to_grid(player.y, fieldY);
-                break;
-            default:
-                goalI = world_to_grid(gBase.x, fieldX);
-                goalJ = world_to_grid(gBase.y, fieldY);
-                break;
-        }
-
-        float shotDirX = 0.0f, shotDirY = 0.0f;
-
-        if (bots[i].type != BOT_HOUND) {
-            if (bot_aligned_with_player(&bots[i], &shotDirX, &shotDirY) &&
-                bot_has_clear_shot(&bots[i], shotDirX, shotDirY, fieldX, fieldY)) {
-                bot_try_shoot_player(&bots[i], player.x, player.y, currentTime);
-            }
-        }
-
-        if (!bots[i].b_bullet.active && gBase.alive) {
-            float dx = gBase.x - bots[i].x;
-            float dy = gBase.y - bots[i].y;
-            float bsdx = 0.0f, bsdy = 0.0f;
-
-            if (fabsf(dx) > fabsf(dy)) {
-                if (fabsf(dy) <= BULLET_HEIGHT / 2.0f)
-                    bsdx = (dx > 0) ? 1.0f : -1.0f;
-            } else {
-                if (fabsf(dx) <= BULLET_HEIGHT / 2.0f)
-                    bsdy = (dy > 0) ? 1.0f : -1.0f;
-            }
-
-            if ((bsdx != 0.0f || bsdy != 0.0f) &&
-                bot_has_clear_shot_to(&bots[i], gBase.x, gBase.y, bsdx, bsdy, fieldX,
-                                      fieldY)) {
-                bot_try_shoot_at(&bots[i], gBase.x, gBase.y, currentTime);
-            }
-        }
-
-        if (bots[i].dirX == 0.0f && bots[i].dirY == 0.0f) {
-            if (currentTime - bots[i].stuckTimer > 1.5) {
-                bots[i].targetCellX = -1;
-                bots[i].targetCellY = -1;
-                bots[i].stuckTimer = currentTime;
-                bots[i].detourAttempt++;
-            }
-        } else {
-            bots[i].stuckTimer = currentTime;
-            if (bots[i].detourAttempt > 0)
-                bots[i].detourAttempt = 0;
-        }
-
-        int hasTarget = (bots[i].targetCellX >= 0 && bots[i].targetCellY >= 0);
-
-        float tCX = hasTarget ? grid_to_world(bots[i].targetCellX, fieldX) : bots[i].x;
-        float tCY = hasTarget ? grid_to_world(bots[i].targetCellY, fieldY) : bots[i].y;
-
-        float distToTarget = sqrtf((bots[i].x - tCX) * (bots[i].x - tCX) +
-                                   (bots[i].y - tCY) * (bots[i].y - tCY));
-        int reachedTarget = hasTarget && (distToTarget < 2.0f);
-
-        if (!hasTarget || reachedTarget) {
-            if (reachedTarget) {
-                bots[i].x = grid_to_world(bi, fieldX);
-                bots[i].y = grid_to_world(bj, fieldY);
-            }
-
-            int rGoalI = goalI, rGoalJ = goalJ;
-
-            if (bots[i].forbidTicks > 0 && rGoalI == bots[i].forbidI &&
-                rGoalJ == bots[i].forbidJ) {
-                int offsets[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
-                for (int o = 0; o < 4; o++) {
-                    int ni = goalI + offsets[o][0];
-                    int nj = goalJ + offsets[o][1];
-                    if (ni < 0 || ni >= GRID_SIZE || nj < 0 || nj >= GRID_SIZE)
-                        continue;
-                    if (ni == bots[i].forbidI && nj == bots[i].forbidJ)
-                        continue;
-                    int t = map[nj][ni];
-                    if (t == 0 || t == 4) {
-                        rGoalI = ni;
-                        rGoalJ = nj;
-                        break;
-                    }
-                }
-            }
-
-            if (bots[i].type == BOT_NORMAL || bots[i].type == BOT_ARMORED) {
-                if (rand() % 4 == 0 && bots[i].detourAttempt == 0) {
-                    int offsets[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
-                    int r = rand() % 4;
-                    int ni = goalI + offsets[r][0];
-                    int nj = goalJ + offsets[r][1];
-                    if (ni >= 0 && ni < GRID_SIZE && nj >= 0 && nj < GRID_SIZE &&
-                        (map[nj][ni] == 0 || map[nj][ni] == 4)) {
-                        rGoalI = ni;
-                        rGoalJ = nj;
-                    }
-                }
-            }
-
-            if (bots[i].detourAttempt > 0) {
-                int altI, altJ;
-                if (pick_detour_cell(bi, bj, bots[i].forbidI, bots[i].forbidJ, &altI,
-                                     &altJ)) {
-                    rGoalI = altI;
-                    rGoalJ = altJ;
-                }
-                bots[i].detourAttempt = 0;
-                bots[i].forbidI = goalI;
-                bots[i].forbidJ = goalJ;
-                bots[i].forbidTicks = 30;
-            }
-
-            if (bots[i].type == BOT_HOUND)
-                hound_apply_block(fieldX, fieldY, bi, bj);
-
-            int savedTile = map[rGoalJ][rGoalI];
-            if (savedTile != 0)
-                map[rGoalJ][rGoalI] = 0;
-
-            PFPoint next = pathfind_next_step(bi, bj, rGoalI, rGoalJ, 1);
-
-            map[rGoalJ][rGoalI] = savedTile;
-
-            if (bots[i].type == BOT_HOUND)
-                hound_remove_block();
-
-            if (next.x != -1) {
-                bots[i].targetCellX = next.x;
-                bots[i].targetCellY = next.y;
-                bots[i].dirX = (float)(next.x - bi);
-                bots[i].dirY = (float)(next.y - bj);
-                bots[i].lastDirChangeTime = currentTime;
-
-                if (bots[i].dirX != 0.0f)
-                    bots[i].y = grid_to_world(bj, fieldY);
-                if (bots[i].dirY != 0.0f)
-                    bots[i].x = grid_to_world(bi, fieldX);
-
-                if (map[next.y][next.x] == 5) {
-                    bot_try_shoot_at(&bots[i], grid_to_world(next.x, fieldX),
-                                     grid_to_world(next.y, fieldY), currentTime);
-                    bots[i].dirX = 0.0f;
-                    bots[i].dirY = 0.0f;
-                    bots[i].targetCellX = bi;
-                    bots[i].targetCellY = bj;
-                    bots[i].lastDirChangeTime = currentTime;
-                }
-            } else {
-                int altI, altJ;
-                if (pick_detour_cell(bi, bj, bots[i].forbidI, bots[i].forbidJ, &altI,
-                                     &altJ)) {
-                    bots[i].targetCellX = altI;
-                    bots[i].targetCellY = altJ;
-                    bots[i].dirX = (float)(altI - bi);
-                    bots[i].dirY = (float)(altJ - bj);
-                    bots[i].lastDirChangeTime = currentTime;
-                    bots[i].forbidI = rGoalI;
-                    bots[i].forbidJ = rGoalJ;
-                    bots[i].forbidTicks = 20;
-                } else {
-                    bots[i].dirX = 0.0f;
-                    bots[i].dirY = 0.0f;
-                    bots[i].targetCellX = bi;
-                    bots[i].targetCellY = bj;
-                    bots[i].lastDirChangeTime = currentTime;
-                }
-            }
-        }
-
-        if (bots[i].dirX != 0.0f || bots[i].dirY != 0.0f) {
-            bots[i].faceX = bots[i].dirX;
-            bots[i].faceY = bots[i].dirY;
-        }
-
-        if (bots[i].dirX != 0.0f || bots[i].dirY != 0.0f) {
-            float newX = bots[i].x + bots[i].dirX * bots[i].speed * deltaTime;
-            float newY = bots[i].y + bots[i].dirY * bots[i].speed * deltaTime;
-
-            float tcX = grid_to_world(bots[i].targetCellX, fieldX);
-            float tcY = grid_to_world(bots[i].targetCellY, fieldY);
-            if (bots[i].dirX > 0.0f && newX > tcX)
-                newX = tcX;
-            if (bots[i].dirX < 0.0f && newX < tcX)
-                newX = tcX;
-            if (bots[i].dirY > 0.0f && newY > tcY)
-                newY = tcY;
-            if (bots[i].dirY < 0.0f && newY < tcY)
-                newY = tcY;
-
-            newX = fmaxf(minXb, fminf(maxXb, newX));
-            newY = fmaxf(minYb, fminf(maxYb, newY));
-
-            if (tank_can_move(newX, newY, BOT_SIZE, i)) {
-                bots[i].x = newX;
-                bots[i].y = newY;
-                bots[i].collisionStuckTimer = currentTime;
-            } else {
-                if (currentTime - bots[i].collisionStuckTimer > 0.4) {
-                    bots[i].forbidI = bots[i].targetCellX;
-                    bots[i].forbidJ = bots[i].targetCellY;
-                    bots[i].forbidTicks = 25;
-                    bots[i].targetCellX = -1;
-                    bots[i].targetCellY = -1;
-                    bots[i].dirX = 0.0f;
-                    bots[i].dirY = 0.0f;
-                    bots[i].lastDirChangeTime = currentTime;
-                    bots[i].detourAttempt++;
-                    bots[i].collisionStuckTimer = currentTime;
-                    bots[i].stuckTimer = currentTime;
-                }
-            }
-        }
-
-        if (bots[i].dirX != 0.0f || bots[i].dirY != 0.0f) {
-            if (currentTime - bots[i].lastAnimTime >= 0.15) {
-                bots[i].animFrame = (bots[i].animFrame + 1) % 4;
-                bots[i].lastAnimTime = currentTime;
-            }
-        } else {
-            bots[i].animFrame = 0;
+        if (bot->dirX == 0.0f && bot->dirY == 0.0f) {
+            bot->animFrame = 0;
+        } else if (currentTime - bot->lastAnimTime >= 0.15) {
+            bot->animFrame = (bot->animFrame + 1) % 4;
+            bot->lastAnimTime = currentTime;
         }
     }
 }
