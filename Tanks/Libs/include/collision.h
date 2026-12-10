@@ -3,7 +3,7 @@
 
 #include <bullet.h>
 
-enum { PLAYER_ENTITY = -1 };
+enum { PLAYER_ENTITY = -1, SPAWNING_BOT_ENTITY = -2 };
 
 typedef enum {
     BULLET_HIT_NONE,

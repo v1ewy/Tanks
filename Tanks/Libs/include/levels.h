@@ -24,6 +24,7 @@ typedef struct {
 
 extern Level levels[TOTAL_LEVELS + 1];
 extern int botQueueIndex;
+extern int botSpawnCount;
 extern int currentLevelIndex;
 
 void levels_init(void);

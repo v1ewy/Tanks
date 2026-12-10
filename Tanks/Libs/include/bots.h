@@ -58,8 +58,8 @@ extern Bot bots[MAX_BOTS];
 extern Base gBase;
 extern Spawner sp_bots[];
 
-void bots_reset_spawn_timer(void);
-void bots_update(float deltaTime, double currentTime, Spawner* spawnPoints,
+void bots_reset_wave(void);
+void bots_update(float deltaTime, double currentTime, const Spawner* spawnPoints,
                  int spawnCount);
 
 void base_init(int fieldX, int fieldY);

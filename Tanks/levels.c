@@ -31,6 +31,7 @@ static const Level benchmarkLevel = {
 };
 
 int botQueueIndex = 0;
+int botSpawnCount = 0;
 int currentLevelIndex = 0;
 
 void levels_init(void)
@@ -148,7 +149,7 @@ void levels_init(void)
 void load_level(int index)
 {
     currentLevelIndex = index;
-    botQueueIndex = 0;
+    bots_reset_wave();
 
     memcpy(map, levels[index].map, sizeof(int) * GRID_SIZE * GRID_SIZE);
     levels[currentLevelIndex].botCurrent = levels[currentLevelIndex].botCount;
@@ -168,31 +169,21 @@ void load_level(int index)
         sp_player.y = fieldY + FIELD_SIZE / 2.0f;
     }
 
-    player.x = sp_player.x;
-    player.y = sp_player.y;
-    player.dead = 0;
-    player.lives = levels[index].player_lives;
-    player.invincibleTimer = INVINCIBLE_DURATION;
-    player.p_bullet.active = 0;
-    player.p_bullet.dirX = 0.0f;
-    player.p_bullet.dirY = -1.0f;
-    player.p_bullet.lastShootTime = -PLAYER_SHOOT_DELAY;
-    player.animFrame = 0;
-    player.lastAnimTime = 0.0;
+    player = (Player){.p_bullet = {.lastShootTime = -PLAYER_SHOOT_DELAY},
+                      .x = sp_player.x, .y = sp_player.y, .facing = PLAYER_DIR_UP,
+                      .lives = levels[index].player_lives,
+                      .invincibleTimer = INVINCIBLE_DURATION};
 
-    int spawn_count = 0;
+    botSpawnCount = 0;
     for (int j = 0; j < GRID_SIZE; j++) {
         for (int i = 0; i < GRID_SIZE; i++) {
             if (map[j][i] == 6) {
-                sp_bots[spawn_count].x = fieldX + i * CELL_SIZE + CELL_SIZE / 2.0f;
-                sp_bots[spawn_count].y = fieldY + j * CELL_SIZE + CELL_SIZE / 2.0f;
-                spawn_count++;
+                sp_bots[botSpawnCount].x = fieldX + i * CELL_SIZE + CELL_SIZE / 2.0f;
+                sp_bots[botSpawnCount].y = fieldY + j * CELL_SIZE + CELL_SIZE / 2.0f;
+                botSpawnCount++;
             }
         }
     }
-
-    bots_reset_spawn_timer();
-    memset(bots, 0, sizeof(bots));
 
     for (int j = 0; j < GRID_SIZE; j++) {
         for (int i = 0; i < GRID_SIZE; i++) {

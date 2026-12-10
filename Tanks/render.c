@@ -298,13 +298,11 @@ void render_player(double simulationTime)
         float u1 = (float)(player.animFrame + 1) / 4.0f;
 
         float angle = 0.0f;
-        if (gPlayerDirX > 0)
+        if (player.facing == PLAYER_DIR_RIGHT)
             angle = 3.14159f / 2.0f;
-        else if (gPlayerDirX < 0)
+        else if (player.facing == PLAYER_DIR_LEFT)
             angle = -3.14159f / 2.0f;
-        else if (gPlayerDirY < 0)
-            angle = 0.0f;
-        else if (gPlayerDirY > 0)
+        else if (player.facing == PLAYER_DIR_DOWN)
             angle = 3.14159f;
 
         render_rotated_uv(player.x, player.y, PLAYER_SIZE, PLAYER_SIZE,

@@ -9,9 +9,18 @@
 #define PLAYER_SHOOT_DELAY 0.4f
 #define INVINCIBLE_DURATION 1.0f
 
+typedef enum {
+    PLAYER_DIR_NONE,
+    PLAYER_DIR_UP,
+    PLAYER_DIR_DOWN,
+    PLAYER_DIR_LEFT,
+    PLAYER_DIR_RIGHT
+} PlayerDirection;
+
 typedef struct {
     Bullet p_bullet;
     float x, y;
+    PlayerDirection facing;
     int dead;
     int lives;
     float invincibleTimer;
@@ -20,8 +29,7 @@ typedef struct {
 } Player;
 
 typedef struct {
-    int moveX;
-    int moveY;
+    PlayerDirection move;
     int shoot;
 } PlayerInput;
 

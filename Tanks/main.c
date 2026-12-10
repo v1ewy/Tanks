@@ -142,13 +142,13 @@ static PlayerInput read_player_input(GLFWwindow* window)
 {
     PlayerInput input = {0};
     if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS)
-        input.moveX = -1;
+        input.move = PLAYER_DIR_LEFT;
     else if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS)
-        input.moveX = 1;
+        input.move = PLAYER_DIR_RIGHT;
     else if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS)
-        input.moveY = -1;
+        input.move = PLAYER_DIR_UP;
     else if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS)
-        input.moveY = 1;
+        input.move = PLAYER_DIR_DOWN;
     input.shoot = glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS;
     return input;
 }
@@ -431,9 +431,7 @@ void update_projection_and_field(GLuint projLoc, int width, int height)
             bots[i].b_bullet.y += dy;
         }
     }
-    for (int i = 0; i < GRID_SIZE * GRID_SIZE; i++) {
-        if (sp_bots[i].x == 0 && sp_bots[i].y == 0)
-            continue;
+    for (int i = 0; i < botSpawnCount; i++) {
         sp_bots[i].x += dx;
         sp_bots[i].y += dy;
     }
@@ -471,12 +469,7 @@ static void update_game_step(PlayerInput input, double simulationTime, double wa
 {
     player_update(input, (float)simulationStep, simulationTime, fieldX, fieldY,
                   FIELD_SIZE);
-    int spawnCount = 0;
-    for (int j = 0; j < GRID_SIZE; j++)
-        for (int i = 0; i < GRID_SIZE; i++)
-            if (map[j][i] == 6)
-                spawnCount++;
-    bots_update((float)simulationStep, simulationTime, sp_bots, spawnCount);
+    bots_update((float)simulationStep, simulationTime, sp_bots, botSpawnCount);
     bullets_update((float)simulationStep, simulationTime);
 
     if (base_is_destroyed() || player.dead) {

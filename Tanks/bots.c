@@ -20,6 +20,7 @@ Bot bots[MAX_BOTS];
 Base gBase;
 Spawner sp_bots[GRID_SIZE * GRID_SIZE];
 static double nextSpawnTime;
+static const double spawnRetryDelay = 0.25;
 static const double routeRetryDelay = 0.25;
 static const double stuckDelay = 0.4;
 static const double avoidCellDelay = 0.75;
@@ -142,40 +143,43 @@ static void try_attack(Bot* bot, int index, AttackTarget target, double currentT
         fire(bot, shot, currentTime);
 }
 
-static void spawn_next_bot(Spawner* spawnPoints, int spawnCount, double currentTime)
+static int spawn_next_bot(const Spawner* spawnPoints, int spawnCount, double currentTime)
 {
-    const Level* level = &levels[currentLevelIndex];
-    if (spawnCount <= 0 || botQueueIndex >= level->botCount)
-        return;
-
-    const BotWave* wave = &level->botQueue[botQueueIndex];
-    int spawnIndex = wave->spawnPointIndex;
-    if (spawnIndex < 0 || spawnIndex >= spawnCount)
-        spawnIndex = 0;
-    Spawner spawn = spawnPoints[spawnIndex];
-    for (int i = 0; i < MAX_BOTS; i++) {
-        if (bots[i].active && fabsf(bots[i].x - spawn.x) < BOT_SIZE &&
-            fabsf(bots[i].y - spawn.y) < BOT_SIZE)
-            return;
-    }
-
+    Bot* slot = NULL;
     for (int i = 0; i < MAX_BOTS; i++) {
         Bot* bot = &bots[i];
         if (bot->active || (bot->deathTime != 0.0 &&
                             currentTime - bot->deathTime < BOT_SPAWN_INTERVAL))
             continue;
-
-        *bot = (Bot){.b_bullet = {.lastShootTime = currentTime},
-                     .x = spawn.x, .y = spawn.y, .faceY = -1.0f,
-                     .speed = bot_speed(wave->type), .active = 1,
-                     .invincibleTimer = INVINCIBLE_DURATION,
-                     .lastMoveTime = currentTime, .type = wave->type,
-                     .hp = wave->type == BOT_ARMORED ? 3 : 1,
-                     .targetCellX = -1, .targetCellY = -1,
-                     .lastAnimTime = currentTime, .lastDirChangeTime = currentTime};
-        botQueueIndex++;
-        return;
+        slot = bot;
+        break;
     }
+    if (!slot)
+        return 0;
+
+    const Level* level = &levels[currentLevelIndex];
+    const BotWave* wave = &level->botQueue[botQueueIndex];
+    int preferred = wave->spawnPointIndex;
+    if (preferred < 0 || preferred >= spawnCount)
+        preferred = 0;
+
+    for (int offset = 0; offset < spawnCount; offset++) {
+        Spawner spawn = spawnPoints[(preferred + offset) % spawnCount];
+        if (!tank_can_move(spawn.x, spawn.y, BOT_SIZE, SPAWNING_BOT_ENTITY))
+            continue;
+
+        *slot = (Bot){.b_bullet = {.lastShootTime = currentTime},
+                      .x = spawn.x, .y = spawn.y, .faceY = -1.0f,
+                      .speed = bot_speed(wave->type), .active = 1,
+                      .invincibleTimer = INVINCIBLE_DURATION,
+                      .lastMoveTime = currentTime, .type = wave->type,
+                      .hp = wave->type == BOT_ARMORED ? 3 : 1,
+                      .targetCellX = -1, .targetCellY = -1,
+                      .lastAnimTime = currentTime, .lastDirChangeTime = currentTime};
+        botQueueIndex++;
+        return 1;
+    }
+    return 0;
 }
 
 static void block_occupied_cells(unsigned char* blocked, float x, float y,
@@ -342,19 +346,22 @@ static void move_bot(Bot* bot, int index, float step, double currentTime)
         clear_waypoint(bot);
 }
 
-void bots_reset_spawn_timer(void)
+void bots_reset_wave(void)
 {
     nextSpawnTime = 0.0;
+    botQueueIndex = 0;
+    memset(bots, 0, sizeof(bots));
 }
 
-void bots_update(float deltaTime, double currentTime, Spawner* spawnPoints,
+void bots_update(float deltaTime, double currentTime, const Spawner* spawnPoints,
                  int spawnCount)
 {
     if (!gBase.alive)
         return;
-    if (currentTime >= nextSpawnTime) {
-        spawn_next_bot(spawnPoints, spawnCount, currentTime);
-        nextSpawnTime = currentTime + BOT_SPAWN_INTERVAL;
+    if (spawnCount > 0 && botQueueIndex < levels[currentLevelIndex].botCount &&
+        currentTime >= nextSpawnTime) {
+        int spawned = spawn_next_bot(spawnPoints, spawnCount, currentTime);
+        nextSpawnTime = currentTime + (spawned ? BOT_SPAWN_INTERVAL : spawnRetryDelay);
     }
 
     for (int i = 0; i < MAX_BOTS; i++) {

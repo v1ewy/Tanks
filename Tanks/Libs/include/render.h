@@ -25,8 +25,6 @@ typedef struct {
 } RenderContext;
 
 extern RenderContext gRender;
-extern float gPlayerDirX;
-extern float gPlayerDirY;
 
 void render_init(GLuint shaderProgram, GLuint VAO, GLint modelLoc, GLint colorLoc,
                  GLint projLoc, GLuint texShaderProgram, GLint texModelLoc,
