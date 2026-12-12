@@ -95,12 +95,6 @@ GLuint VAOText;
 GLuint VBOText;
 float projectionMatrix[16];
 
-// Объявляем глобальные переменные из render.c
-extern double g_scalar_prep_time;
-extern double g_avx2_prep_time;
-extern int g_scalar_prep_count;
-extern int g_avx2_prep_count;
-
 void framebuffer_size_callback(GLFWwindow* window, int width, int height);
 void update_projection_and_field(GLuint projLoc, int width, int height);
 GLuint load_shader(const char* source, GLenum type);
@@ -534,7 +528,7 @@ static void count_frame(FpsCounter* fps, double frameEnd)
 }
 
 static void render_battlefield(const Bot* tanks, int count, double simulationTime,
-                               int showPlayer)
+                               int showPlayer, RenderMatrixStats* matrixStats)
 {
     float gray[4] = {0.5f, 0.5f, 0.5f, 1.0f};
     draw_rect(outerX + OUTER_SIZE / 2.0f, outerY + OUTER_SIZE / 2.0f,
@@ -543,7 +537,7 @@ static void render_battlefield(const Bot* tanks, int count, double simulationTim
     render_base();
     if (showPlayer)
         render_player(simulationTime);
-    render_bots(tanks, count, simulationTime);
+    render_bots(tanks, count, simulationTime, matrixStats);
     render_foliage();
 }
 
@@ -555,17 +549,12 @@ static int run_benchmark(GLFWwindow* window)
         return EXIT_FAILURE;
     }
 
-    // Сбрасываем счетчики времени перед началом
-    g_scalar_prep_time = 0.0;
-    g_avx2_prep_time = 0.0;
-    g_scalar_prep_count = 0;
-    g_avx2_prep_count = 0;
-
     int width, height;
     glfwGetFramebufferSize(window, &width, &height);
     printf("Benchmark: %d bots, framebuffer %dx%d, %d s warmup, %d s sample\n",
            BENCHMARK_BOT_COUNT, width, height, BENCHMARK_WARMUP_SECONDS,
            BENCHMARK_SAMPLE_SECONDS);
+    printf("Matrix backend: %s\n", render_matrix_mode_name());
     fflush(stdout);
 
     const unsigned long warmupTicks = BENCHMARK_WARMUP_SECONDS * SIMULATION_HZ;
@@ -574,6 +563,7 @@ static int run_benchmark(GLFWwindow* window)
     SimulationClock simulation = {0};
     FpsCounter fps = {.text = "FPS: --"};
     BenchmarkStats stats = {0};
+    RenderMatrixStats matrixStats = {0};
     unsigned long frames = 0;
     double renderSeconds = 0.0;
     double sampleStart = 0.0;
@@ -607,7 +597,8 @@ static int run_benchmark(GLFWwindow* window)
         glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT);
         render_battlefield(benchmark_bots(), BENCHMARK_BOT_COUNT,
-                           (double)simulation.ticks / SIMULATION_HZ, 0);
+                           (double)simulation.ticks / SIMULATION_HZ, 0,
+                           measuring ? &matrixStats : NULL);
         render_text(fps.text, 16.0f, 34.0f, 0.65f, 1.0f, 1.0f, 1.0f);
         render_text(label, 200.0f, 34.0f, 0.65f, 1.0f, 1.0f, 1.0f);
         double drawEnd = glfwGetTime();
@@ -631,25 +622,44 @@ static int run_benchmark(GLFWwindow* window)
            1000.0 * stats.pathSeconds,
            stats.pathQueries ? 1000000.0 * stats.pathSeconds / stats.pathQueries : 0.0);
     printf("Teleports: %u\n", stats.teleports);
-    
-    // ВЫВОДИМ СТАТИСТИКУ ПОДГОТОВКИ МАТРИЦ
-    if (g_avx2_prep_count > 0) {
-        printf("Matrix Prep (AVX2):   %.3f ns/bot\n", (g_avx2_prep_time / g_avx2_prep_count) * 1e9);
+    if (matrixStats.matrices > 0) {
+        printf("Matrix Prep (%s): %.3f ns/bot\n", render_matrix_mode_name(),
+               1e9 * matrixStats.seconds / matrixStats.matrices);
     }
-    if (g_scalar_prep_count > 0) {
-        printf("Matrix Prep (Scalar): %.3f ns/bot\n", (g_scalar_prep_time / g_scalar_prep_count) * 1e9);
-    }
+    printf("Matrix workload: %lu matrices (%lu AVX2)\n",
+           matrixStats.matrices, matrixStats.avx2Matrices);
 
     return EXIT_SUCCESS;
 }
 
 static void run_game(GLFWwindow* window);
 
+static int parse_matrix_mode(const char* option, RenderMatrixMode* mode)
+{
+    if (strcmp(option, "--matrix=auto") == 0)
+        *mode = RENDER_MATRIX_AUTO;
+    else if (strcmp(option, "--matrix=scalar") == 0)
+        *mode = RENDER_MATRIX_SCALAR;
+    else if (strcmp(option, "--matrix=avx2") == 0)
+        *mode = RENDER_MATRIX_AVX2;
+    else
+        return 0;
+    return 1;
+}
+
 int main(int argc, char* argv[])
 {
-    int benchmarkMode = argc == 2 && strcmp(argv[1], "--benchmark") == 0;
-    if (argc != 1 && !benchmarkMode) {
-        fprintf(stderr, "Использование: %s [--benchmark]\n", argv[0]);
+    int benchmarkMode = argc > 1 && strcmp(argv[1], "--benchmark") == 0;
+    RenderMatrixMode matrixMode = RENDER_MATRIX_AUTO;
+    if ((argc > 1 && !benchmarkMode) || argc > 3 ||
+        (argc == 3 && !parse_matrix_mode(argv[2], &matrixMode))) {
+        fprintf(stderr, "Использование: %s [--benchmark [--matrix=auto|scalar|avx2]]\n",
+                argv[0]);
+        return EXIT_FAILURE;
+    }
+    if (!render_select_matrix_mode(matrixMode)) {
+        fprintf(stderr, "Режим AVX2 недоступен для этой сборки или процессора. "
+                        "Используйте --matrix=scalar.\n");
         return EXIT_FAILURE;
     }
 
@@ -973,7 +983,7 @@ static void run_game(GLFWwindow* window)
 
         if (gameState == GAME_STATE_PLAYING || gameState == GAME_STATE_PAUSED) {
             double simulationTime = (double)simulation.ticks / SIMULATION_HZ;
-            render_battlefield(bots, MAX_BOTS, simulationTime, 1);
+            render_battlefield(bots, MAX_BOTS, simulationTime, 1, NULL);
             render_controls_hud();
             if (gameState == GAME_STATE_PAUSED)
                 render_pause_menu();

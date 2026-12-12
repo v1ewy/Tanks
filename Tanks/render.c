@@ -7,23 +7,35 @@
 #include <stddef.h>
 #include <stdio.h>
 #include <levels.h>
+#define GLFW_INCLUDE_NONE
+#include <GLFW/glfw3.h>
+
+#if (defined(__i386__) || defined(__x86_64__)) && (defined(__GNUC__) || defined(__clang__))
+#define RENDER_HAS_AVX2 1
 #include <immintrin.h>
-#include <time.h>
-
-// Глобальные переменные для замера времени матриц (без static, чтобы их видел main.c)
-double g_scalar_prep_time = 0.0;
-double g_avx2_prep_time = 0.0;
-int g_scalar_prep_count = 0;
-int g_avx2_prep_count = 0;
-
-// Вспомогательная функция получения времени
-static double get_time_sec() {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return ts.tv_sec + ts.tv_nsec * 1e-9;
-}
+#else
+#define RENDER_HAS_AVX2 0
+#endif
 
 RenderContext gRender;
+static int useAVX2;
+
+int render_select_matrix_mode(RenderMatrixMode mode)
+{
+    int available = 0;
+#if RENDER_HAS_AVX2
+    available = __builtin_cpu_supports("avx2") != 0;
+#endif
+    if (mode == RENDER_MATRIX_AVX2 && !available)
+        return 0;
+    useAVX2 = mode != RENDER_MATRIX_SCALAR && available;
+    return 1;
+}
+
+const char* render_matrix_mode_name(void)
+{
+    return useAVX2 ? "AVX2" : "Scalar";
+}
 
 enum {
     WALL_BATCH,
@@ -374,9 +386,11 @@ static void prepare_matrix_scalar(const Bot* tanks, int index, float* m) {
     m[12] = bot->x;   m[13] = bot->y;   m[14] = 0.0f; m[15] = 1.0f;
 }
 
-// AVX2 версия (обрабатывает ровно 8 ботов за раз)
+#if RENDER_HAS_AVX2
 __attribute__((target("avx2")))
-static void prepare_matrices_avx2(const Bot* tanks, const int* indices, float* out_matrices) {
+static void prepare_matrices_avx2(const Bot* tanks, const int* indices,
+                                 float (*outMatrices)[16])
+{
     __m256 sin_vec = _mm256_setr_ps(sin_table[0], sin_table[1], sin_table[2], sin_table[3], 0, 0, 0, 0);
     __m256 cos_vec = _mm256_setr_ps(cos_table[0], cos_table[1], cos_table[2], cos_table[3], 0, 0, 0, 0);
     
@@ -414,58 +428,66 @@ static void prepare_matrices_avx2(const Bot* tanks, const int* indices, float* o
     _mm256_storeu_ps(t_x, x_vals); _mm256_storeu_ps(t_y, y_vals);
     
     for (int i = 0; i < 8; i++) {
-        float* m = &out_matrices[i * 16];
+        float* m = outMatrices[i];
         m[0] = t_m00[i]; m[1] = t_m10[i]; m[2] = 0.0f; m[3] = 0.0f;
         m[4] = t_m01[i]; m[5] = t_m11[i]; m[6] = 0.0f; m[7] = 0.0f;
         m[8] = 0.0f;     m[9] = 0.0f;     m[10] = 1.0f; m[11] = 0.0f;
         m[12] = t_x[i];  m[13] = t_y[i];  m[14] = 0.0f; m[15] = 1.0f;
     }
 }
+#endif
 
-void render_bots(const Bot* tanks, int count, double simulationTime)
+void render_bots(const Bot* tanks, int count, double simulationTime,
+                 RenderMatrixStats* stats)
 {
-    int indices[count]; 
-    int active_count = 0;
-    
+    if (count <= 0)
+        return;
+    int indices[count];
+    int visibleCount = 0;
+
     for (int i = 0; i < count; i++) {
         const Bot* bot = &tanks[i];
-        if (!bot->active) continue;
-        
+        if (!bot->active)
+            continue;
+
         int blink = (bot->invincibleTimer > 0.0f &&
                      fmod(simulationTime, 0.2) > 0.1) ||
                     (bot->flashTimer > 0 && bot->flashTimer % 2 == 0);
-        if (blink) continue;
-        
-        indices[active_count++] = i;
+        if (!blink)
+            indices[visibleCount++] = i;
     }
 
     float matrices[count][16];
-    int i = 0;
+    double start = stats && visibleCount > 0 ? glfwGetTime() : 0.0;
+    int prepared = 0;
+#if RENDER_HAS_AVX2
+    if (useAVX2) {
+        for (; prepared + 8 <= visibleCount; prepared += 8)
+            prepare_matrices_avx2(tanks, &indices[prepared], &matrices[prepared]);
+    }
+#endif
+    int avx2Count = prepared;
+    for (; prepared < visibleCount; prepared++)
+        prepare_matrix_scalar(tanks, indices[prepared], matrices[prepared]);
 
-    if (__builtin_cpu_supports("avx2")) {
-        for (; i + 8 <= active_count; i += 8) {
-            double t0 = get_time_sec();
-            prepare_matrices_avx2(tanks, &indices[i], &matrices[i][0]);
-            g_avx2_prep_time += (get_time_sec() - t0);
-            g_avx2_prep_count += 8;
+    if (stats && visibleCount > 0) {
+        stats->seconds += glfwGetTime() - start;
+        stats->matrices += (unsigned long)visibleCount;
+        stats->avx2Matrices += (unsigned long)avx2Count;
+    }
+
+    int visible = 0;
+    for (int i = 0; i < count; i++) {
+        const Bot* bot = &tanks[i];
+        if (!bot->active)
+            continue;
+
+        if (visible < visibleCount && indices[visible] == i) {
+            float u0 = (float)bot->animFrame / 4.0f;
+            float u1 = (float)(bot->animFrame + 1) / 4.0f;
+            draw_sprite(bot_texture(bot->type), matrices[visible], u0, 1.0f, u1, 0.0f);
+            visible++;
         }
-    }
-
-    for (; i < active_count; i++) {
-        double t0 = get_time_sec();
-        prepare_matrix_scalar(tanks, indices[i], &matrices[i][0]);
-        g_scalar_prep_time += (get_time_sec() - t0);
-        g_scalar_prep_count++;
-    }
-
-    for (int j = 0; j < active_count; j++) {
-        int idx = indices[j];
-        const Bot* bot = &tanks[idx];
-        
-        float u0 = (float)bot->animFrame / 4.0f;
-        float u1 = (float)(bot->animFrame + 1) / 4.0f;
-        
-        draw_sprite(bot_texture(bot->type), matrices[j], u0, 1.0f, u1, 0.0f);
 
         if (bot->b_bullet.active) {
             render_bullet(bot->b_bullet.x, bot->b_bullet.y, BULLET_WIDTH,
