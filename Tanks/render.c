@@ -7,6 +7,21 @@
 #include <stddef.h>
 #include <stdio.h>
 #include <levels.h>
+#include <immintrin.h>
+#include <time.h>
+
+// Глобальные переменные для замера времени матриц (без static, чтобы их видел main.c)
+double g_scalar_prep_time = 0.0;
+double g_avx2_prep_time = 0.0;
+int g_scalar_prep_count = 0;
+int g_avx2_prep_count = 0;
+
+// Вспомогательная функция получения времени
+static double get_time_sec() {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec + ts.tv_nsec * 1e-9;
+}
 
 RenderContext gRender;
 
@@ -332,33 +347,125 @@ static GLuint bot_texture(BotType type)
     }
 }
 
+// Таблицы синусов и косинусов для 4 направлений
+static const float sin_table[4] = {0.0f, 1.0f, 0.0f, -1.0f};
+static const float cos_table[4] = {1.0f, 0.0f, -1.0f, 0.0f};
+
+// Вспомогательная функция для получения индекса направления
+static inline int get_dir_index(const Bot* bot) {
+    if (bot->faceX > 0) return 1;
+    if (bot->faceX < 0) return 3;
+    if (bot->faceY > 0) return 2;
+    return 0;
+}
+
+// Скалярная подготовка матрицы
+static void prepare_matrix_scalar(const Bot* tanks, int index, float* m) {
+    const Bot* bot = &tanks[index];
+    int dir = get_dir_index(bot);
+    float s = sin_table[dir];
+    float c = cos_table[dir];
+    float w = BOT_SIZE;
+    float h = BOT_SIZE;
+
+    m[0] = c * w;     m[1] = s * w;     m[2] = 0.0f; m[3] = 0.0f;
+    m[4] = -s * h;    m[5] = c * h;     m[6] = 0.0f; m[7] = 0.0f;
+    m[8] = 0.0f;      m[9] = 0.0f;      m[10] = 1.0f; m[11] = 0.0f;
+    m[12] = bot->x;   m[13] = bot->y;   m[14] = 0.0f; m[15] = 1.0f;
+}
+
+// AVX2 версия (обрабатывает ровно 8 ботов за раз)
+__attribute__((target("avx2")))
+static void prepare_matrices_avx2(const Bot* tanks, const int* indices, float* out_matrices) {
+    __m256 sin_vec = _mm256_setr_ps(sin_table[0], sin_table[1], sin_table[2], sin_table[3], 0, 0, 0, 0);
+    __m256 cos_vec = _mm256_setr_ps(cos_table[0], cos_table[1], cos_table[2], cos_table[3], 0, 0, 0, 0);
+    
+    __m256i idx_vec = _mm256_setr_epi32(
+        get_dir_index(&tanks[indices[0]]), get_dir_index(&tanks[indices[1]]),
+        get_dir_index(&tanks[indices[2]]), get_dir_index(&tanks[indices[3]]),
+        get_dir_index(&tanks[indices[4]]), get_dir_index(&tanks[indices[5]]),
+        get_dir_index(&tanks[indices[6]]), get_dir_index(&tanks[indices[7]])
+    );
+    
+    __m256 sins = _mm256_permutevar8x32_ps(sin_vec, idx_vec);
+    __m256 coss = _mm256_permutevar8x32_ps(cos_vec, idx_vec);
+    
+    __m256 w = _mm256_set1_ps(BOT_SIZE);
+    __m256 h = _mm256_set1_ps(BOT_SIZE);
+    __m256 neg_one = _mm256_set1_ps(-1.0f);
+    
+    __m256 m00 = _mm256_mul_ps(coss, w);
+    __m256 m10 = _mm256_mul_ps(sins, w);
+    __m256 m01 = _mm256_mul_ps(_mm256_mul_ps(sins, neg_one), h);
+    __m256 m11 = _mm256_mul_ps(coss, h);
+    
+    __m256 x_vals = _mm256_setr_ps(
+        tanks[indices[0]].x, tanks[indices[1]].x, tanks[indices[2]].x, tanks[indices[3]].x,
+        tanks[indices[4]].x, tanks[indices[5]].x, tanks[indices[6]].x, tanks[indices[7]].x
+    );
+    __m256 y_vals = _mm256_setr_ps(
+        tanks[indices[0]].y, tanks[indices[1]].y, tanks[indices[2]].y, tanks[indices[3]].y,
+        tanks[indices[4]].y, tanks[indices[5]].y, tanks[indices[6]].y, tanks[indices[7]].y
+    );
+    
+    float t_m00[8], t_m10[8], t_m01[8], t_m11[8], t_x[8], t_y[8];
+    _mm256_storeu_ps(t_m00, m00); _mm256_storeu_ps(t_m10, m10);
+    _mm256_storeu_ps(t_m01, m01); _mm256_storeu_ps(t_m11, m11);
+    _mm256_storeu_ps(t_x, x_vals); _mm256_storeu_ps(t_y, y_vals);
+    
+    for (int i = 0; i < 8; i++) {
+        float* m = &out_matrices[i * 16];
+        m[0] = t_m00[i]; m[1] = t_m10[i]; m[2] = 0.0f; m[3] = 0.0f;
+        m[4] = t_m01[i]; m[5] = t_m11[i]; m[6] = 0.0f; m[7] = 0.0f;
+        m[8] = 0.0f;     m[9] = 0.0f;     m[10] = 1.0f; m[11] = 0.0f;
+        m[12] = t_x[i];  m[13] = t_y[i];  m[14] = 0.0f; m[15] = 1.0f;
+    }
+}
+
 void render_bots(const Bot* tanks, int count, double simulationTime)
 {
+    int indices[count]; 
+    int active_count = 0;
+    
     for (int i = 0; i < count; i++) {
         const Bot* bot = &tanks[i];
-        if (!bot->active)
-            continue;
+        if (!bot->active) continue;
+        
         int blink = (bot->invincibleTimer > 0.0f &&
                      fmod(simulationTime, 0.2) > 0.1) ||
                     (bot->flashTimer > 0 && bot->flashTimer % 2 == 0);
+        if (blink) continue;
+        
+        indices[active_count++] = i;
+    }
 
-        if (!blink) {
-            float u0 = (float)bot->animFrame / 4.0f;
-            float u1 = (float)(bot->animFrame + 1) / 4.0f;
+    float matrices[count][16];
+    int i = 0;
 
-            float angle = 0.0f;
-            if (bot->faceX > 0)
-                angle = 3.14159f / 2.0f;
-            else if (bot->faceX < 0)
-                angle = -3.14159f / 2.0f;
-            else if (bot->faceY > 0)
-                angle = 3.14159f;
-            else
-                angle = 0.0f;
-
-            render_rotated_uv(bot->x, bot->y, BOT_SIZE, BOT_SIZE,
-                              bot_texture(bot->type), u0, 0.0f, u1, 1.0f, angle);
+    if (__builtin_cpu_supports("avx2")) {
+        for (; i + 8 <= active_count; i += 8) {
+            double t0 = get_time_sec();
+            prepare_matrices_avx2(tanks, &indices[i], &matrices[i][0]);
+            g_avx2_prep_time += (get_time_sec() - t0);
+            g_avx2_prep_count += 8;
         }
+    }
+
+    for (; i < active_count; i++) {
+        double t0 = get_time_sec();
+        prepare_matrix_scalar(tanks, indices[i], &matrices[i][0]);
+        g_scalar_prep_time += (get_time_sec() - t0);
+        g_scalar_prep_count++;
+    }
+
+    for (int j = 0; j < active_count; j++) {
+        int idx = indices[j];
+        const Bot* bot = &tanks[idx];
+        
+        float u0 = (float)bot->animFrame / 4.0f;
+        float u1 = (float)(bot->animFrame + 1) / 4.0f;
+        
+        draw_sprite(bot_texture(bot->type), matrices[j], u0, 1.0f, u1, 0.0f);
 
         if (bot->b_bullet.active) {
             render_bullet(bot->b_bullet.x, bot->b_bullet.y, BULLET_WIDTH,

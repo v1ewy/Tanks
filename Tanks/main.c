@@ -95,6 +95,12 @@ GLuint VAOText;
 GLuint VBOText;
 float projectionMatrix[16];
 
+// Объявляем глобальные переменные из render.c
+extern double g_scalar_prep_time;
+extern double g_avx2_prep_time;
+extern int g_scalar_prep_count;
+extern int g_avx2_prep_count;
+
 void framebuffer_size_callback(GLFWwindow* window, int width, int height);
 void update_projection_and_field(GLuint projLoc, int width, int height);
 GLuint load_shader(const char* source, GLenum type);
@@ -549,6 +555,12 @@ static int run_benchmark(GLFWwindow* window)
         return EXIT_FAILURE;
     }
 
+    // Сбрасываем счетчики времени перед началом
+    g_scalar_prep_time = 0.0;
+    g_avx2_prep_time = 0.0;
+    g_scalar_prep_count = 0;
+    g_avx2_prep_count = 0;
+
     int width, height;
     glfwGetFramebufferSize(window, &width, &height);
     printf("Benchmark: %d bots, framebuffer %dx%d, %d s warmup, %d s sample\n",
@@ -619,6 +631,15 @@ static int run_benchmark(GLFWwindow* window)
            1000.0 * stats.pathSeconds,
            stats.pathQueries ? 1000000.0 * stats.pathSeconds / stats.pathQueries : 0.0);
     printf("Teleports: %u\n", stats.teleports);
+    
+    // ВЫВОДИМ СТАТИСТИКУ ПОДГОТОВКИ МАТРИЦ
+    if (g_avx2_prep_count > 0) {
+        printf("Matrix Prep (AVX2):   %.3f ns/bot\n", (g_avx2_prep_time / g_avx2_prep_count) * 1e9);
+    }
+    if (g_scalar_prep_count > 0) {
+        printf("Matrix Prep (Scalar): %.3f ns/bot\n", (g_scalar_prep_time / g_scalar_prep_count) * 1e9);
+    }
+
     return EXIT_SUCCESS;
 }
 
